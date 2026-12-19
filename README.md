@@ -96,6 +96,9 @@ ommega/
 
 ### 服务端部署
 
+> 只给自己使用、不需要 TLS/MySQL/计费功能时，直接按
+> [VPS 最小化个人部署](server/deploy/MINIMAL.md) 操作即可。
+
 1. 从 [Releases](https://github.com/jiyin004-jpg/ommega/releases) 下载对应二进制：
    - Linux x86_64：`relay_rs-linux-x86_64-musl`（musl 静态编译，无 libc 依赖，`chmod +x` 后直接运行）
    - Windows x86_64：`relay_rs-windows-x86_64-msvc.exe`

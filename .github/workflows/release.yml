@@ -1,12 +1,12 @@
 # 发版：编三端产物并挂到 GitHub Release 上。
 #
 # 产物一共四样：A 端 zip、B 端 zip、服务端 Linux(musl) 二进制、
-# 服务端 Windows 二进制。以前后两样得在自己电脑上单独编，现在一起在这儿出。
+# 服务端 Windows 二进制。
 #
 # 本地兜底 SOTER 的默认 ATTK 与各 UID 的 ASK 均由设备运行时生成并保存。
 #
 # 手动触发：
-#   gh workflow run release.yml -f tag=v1.7.9
+#   gh workflow run release.yml -f tag=v1.8.3-slim
 # 或 Actions 页面点 Run workflow。
 name: release
 
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要挂产物的 release tag（必须已存在，比如 v1.7.9）"
+        description: "要挂产物的 release tag（对应 Git Tag 必须已存在）"
         required: true
         type: string
       abis:
@@ -43,7 +43,6 @@ jobs:
             ws: b-side/source
     env:
       ANDROID_NDK_ROOT: /home/runner/android-ndk-r27d
-      # 默认只编 arm64-v8a；手动跑时选 all 才出四个 ABI。
       BUILD_ABIS: ${{ inputs.abis || 'arm64' }}
     steps:
       - uses: actions/checkout@v7
@@ -53,9 +52,6 @@ jobs:
           set -euo pipefail
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-          # minimal profile 不含 Android target，要单独装；缺了会报
-          # `can't find crate for core`。默认只编 arm64-v8a；四个仍列上，
-          # 手动选 all 时不用再改 workflow。
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 
       - name: 装 protoc
@@ -111,7 +107,6 @@ jobs:
         with:
           name: ${{ matrix.name }}-zip
           path: ${{ matrix.ws }}/target/ommega-*-release-*.zip
-          # A 端 zip 里有运行时材料，artifact 对登录用户可下，默认存 90 天，少留一份副本。
           retention-days: 1
 
   server:
@@ -165,10 +160,6 @@ jobs:
           set -euo pipefail
           cargo build --release --target "${{ matrix.triple }}"
 
-      # Windows 默认的 Git Bash 里，`perl` 是 MSYS2 那份，缺
-      # Locale::Maketext::Simple，openssl-src 的 Configure 会直接报
-      # `Can't locate Locale/Maketext/Simple.pm`。显式改用 runner 自带的
-      # Strawberry Perl；nasm 不存在时 openssl-src 会自己加 no-asm。
       - name: 编服务端（Windows）
         if: matrix.triple == ''
         working-directory: server/source
@@ -191,9 +182,6 @@ jobs:
         with:
           path: dist
 
-      # 模块 zip 的默认文件名带构建时的短 hash（`-1.7.9-130bd97.zip`），而
-      # `update.json` 的 zipUrl 是固定名字。这里统一去掉 hash 再上传，省得每次
-      # 发完版还要手动改名、还得防着手抖留两份重复附件。
       - name: 统一附件名
         run: |
           set -euo pipefail
@@ -204,9 +192,29 @@ jobs:
           done
           find dist -maxdepth 1 -type f | sort
 
-      # 用 gh 直接把附件挂到已有 release 上（同名附件会被替换）。
-      # `GH_REPO` 必需：这个 job 没 checkout，gh 否则会去猜当前目录属于哪个仓库，
-      # 报 `fatal: not a git repository`。
+      # Release 不存在时自动创建，但不允许自动创建 Git Tag。
+      - name: 创建或检查 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          echo "检查 Git Tag: $TAG"
+
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release 不存在，准备创建..."
+
+            gh release create "$TAG" \
+              --repo "$GH_REPO" \
+              --title "$TAG" \
+              --generate-notes \
+              --verify-tag
+          else
+            echo "Release 已存在，直接复用。"
+          fi
+
       - name: 上传到 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -214,9 +222,15 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+
+          echo "开始上传 Release 附件: $TAG"
+
           gh release upload "$TAG" \
             dist/ommega-a-release-*.zip \
             dist/ommega-b-release-*.zip \
             dist/server-relay_rs/relay_rs \
             dist/server-relay_rs.exe/relay_rs.exe \
+            --repo "$GH_REPO" \
             --clobber
+
+          echo "Release 发布完成: $TAG"

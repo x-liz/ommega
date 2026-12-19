@@ -2,6 +2,9 @@
 
 [English](README.en.md)
 
+> 个人自用、不启用 TLS/MySQL 的最小部署见 [MINIMAL.md](MINIMAL.md)。
+> 本文只说明服务器出墙代理与吊销名单等资源刷新。
+
 这台机器（腾讯云）直连不到 `android.googleapis.com`，也连不到机场的订阅站，但
 `raw.githubusercontent.com` 是通的。所以做成两段：
 
