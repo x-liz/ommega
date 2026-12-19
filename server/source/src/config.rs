@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-/// 版本号唯一来源 = 仓库根的 `VERSION`（三端同号，b-app 跟 B 端一起走）。
+/// 版本号唯一来源 = 仓库根的 `VERSION`（A/B/服务端三端同号）。
 /// 这里用 `env!` 读 `Cargo.toml` 的 version，由 `version_tests` 强制它等于 `VERSION` 文件，
 /// 只改一处会让 `cargo test` 直接红。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -461,7 +461,7 @@ mod version_tests {
         );
     }
 
-    /// A/B 模块与 b-app 的 versionCode 由 major*1000000+minor*1000+patch 推出，
+    /// A/B 模块的 versionCode 由 major*1000000+minor*1000+patch 推出，
     /// 版本号必须是这个三段格式，否则它们算不出来。
     #[test]
     fn version_is_major_minor_patch() {

@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端提供真实硬件 TEE 能力，server 在中转调度。A 端应用发起的密钥认证（attestation）、签名（sign）、解密（decrypt）请求，经 server 转发到 B 端，由本机真实硬件 TEE（KeyMint / StrongBox）执行后原样回传。B 端另有一套配套的管理 App（b-app）。
+Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端提供真实硬件 TEE 能力，server 在中转调度。A 端应用发起的密钥认证（attestation）、签名（sign）、解密（decrypt）请求，经 server 转发到 B 端，由本机真实硬件 TEE（KeyMint / StrongBox）执行后原样回传。
 
 当前版本与下载见 [Releases](https://github.com/jiyin004-jpg/ommega/releases) 页面。
 
@@ -13,7 +13,6 @@ Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端�
 | **A 端（a-side）** | 服务请求端。keymint 守护进程 + inject 注入器拦截本机 keystore 调用，转发到远程 B 端 | Magisk 模块（arm64-v8a / armeabi-v7a / x86 / x86_64） | Magisk / KernelSU 刷入 zip |
 | **B 端（b-side）** | 服务提供端。relay 守护进程长轮询 server 领任务，交给本机硬件 TEE 执行后回传 | Magisk 模块（arm64-v8a / x86_64） | Magisk / KernelSU 刷入 zip |
 | **服务端（server）** | 中转与调度中心。任务队列、设备管理、卡片计费、密钥盒管理、在线状态页 | 独立二进制 | Linux x86_64 / Windows x86_64 部署 |
-| **B 端 App（b-app）** | B 端的配套管理界面，看设备状态、配连接参数 | Android APK | 直接安装 APK |
 
 ## 主要功能
 
@@ -21,7 +20,6 @@ Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端�
 - **远程签名与解密**：A 端密钥操作完整转发到 B 端真实 TEE 执行
 - **KeyMint 版本自适应**：自动探测并兼容不同 Android 版本的 KeyMint HAL 接口
 - **StrongBox 优先与降级策略**：优先使用 StrongBox 安全级别，按策略处理不可用场景
-- **内置 PIF**：在 GMS 与 Play Store 进程内伪装机型/指纹（需要用户启用 Zygisk Next）
 - **本机 RKP Keybox 签发**：借设备自身硬件 RKP 向 Google 申请真实证书链，确认后导入本地 keybox
 - **在线设备状态页**：server 提供公开的设备在线状态展示界面
 - **卡片计费体系**：server 内置卡片购买、激活与用量管理
@@ -37,17 +35,15 @@ Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端�
 |------|-----|
 | 官方购卡地址 | `https://jiyin004.dedyn.io/shop/` |
 | 在线设备展示 | `http://110.40.170.96:10886/status/` |
-| 配置 URL（A 端 / B 端 / App 统一填写） | `http://110.40.170.96:10886` |
+| 配置 URL（A 端 / B 端统一填写） | `http://110.40.170.96:10886` |
 | A 端 Token | `aY7kRSDDR6PMmamlKwtgf7mQgr-X5uFd` |
 | B 端 Token | `Mytju8b0_lhLlqTKcEUhuwSbAsAtjom0` |
 | 设备 ID（B 端默认，也是官方预注册的那台） | `device-b-2` |
 
 ### B 端配置（装在**有锁**设备上）
 
-> B 端只需要模块。`client-b-app-release.apk` 只是展示页面（玩具），没有实际出链作用，装不装都一样。
-
 1. 刷入 [Releases](https://github.com/jiyin004-jpg/ommega/releases) 里的 `ommega-b-release-<版本>.zip` 并重启（该 zip 同时包含 arm64-v8a 与 x86_64，安装时按设备架构自动选）
-2. 编辑 `/data/adb/ommega/relay.conf`，填入官方配置：
+2. 编辑 `/data/adb/ommega-b/conf/relay.conf`，填入官方配置：
 
 ```
 OMMEGA_RELAY_SERVER=http://110.40.170.96:10886
@@ -55,7 +51,7 @@ OMMEGA_RELAY_DEVICE_ID=device-b-2
 OMMEGA_RELAY_TOKEN=Mytju8b0_lhLlqTKcEUhuwSbAsAtjom0
 ```
 
-3. 执行 `touch /data/adb/ommega/restart.all` 重启 relay 服务
+3. 执行 `touch /data/adb/ommega-b/run/restart.all` 重启 relay 服务
 
 ### A 端配置（a-side 模块）
 
@@ -92,12 +88,11 @@ ommega/
 ├── .cargo-husky/hooks/      # 提交前钩子脚本（由 cargo-husky 装到 .git/hooks，只查格式）
 ├── a-side/source/           # A 端（Magisk 模块）Rust 源码：keymint 守护进程 + ommega-inject 注入器
 ├── b-side/source/           # B 端（Magisk 模块）Rust 源码：relay 守护进程
-├── b-app/source/            # B 端 Android App（Kotlin + Gradle）
 ├── server/source/           # 服务端 Rust 源码 + 运维脚本
 └── VERSION                  # 三端共用的版本号
 ```
 
-仓库只保存源码与文档，构建产物（模块 zip、APK、服务端二进制）一律以 Release 附件形式发布。
+仓库只保存源码与文档，构建产物（模块 zip、服务端二进制）一律以 Release 附件形式发布。
 
 ### 服务端部署
 
@@ -107,16 +102,15 @@ ommega/
 2. 参考 `server/source/.env.pay.example` 的格式创建并配置 `.env`：RELAY_TOKEN、MySQL 连接、TLS 证书、HTTP/HTTPS 端口（默认 10886 / 8443）
 3. 运行二进制即完成部署，管理后台与设备状态页自动可用
 
-### 模块与 App 构建
+### 模块构建
 
 - A/B 端模块：在 `a-side/source`、`b-side/source` 下执行 `python build.py --release` 生成 zip。
   默认产出一个**包含全部受支持 ABI 的单一 zip**（A 端 arm64-v8a / armeabi-v7a / x86 / x86_64，
   B 端 arm64-v8a / x86_64），安装时由模块的 `customize.sh` 检查设备架构并释放对应的
   `libs/<abi>/` 二进制；运行时守护脚本也按 `ro.product.cpu.abi` 选二进制，不靠目录顺序。
   用 `--abi <name>` 可只把指定 ABI 打进包里（仍是单包，可重复传），`--split` 才会每个 ABI 各出一个 zip。
-- B 端 App：在 `b-app/source` 下执行 `./gradlew :app:assembleRelease` 生成 APK（Windows 上用 `gradlew.bat`）
 
-构建完成后把 zip / APK / 服务端二进制作为 Release 附件上传即可，不需要提交进仓库。
+构建完成后把 zip / 服务端二进制作为 Release 附件上传即可，不需要提交进仓库。
 
 > 开发提示：`b-side` 依赖 `rsproperties`，它只对 Linux / Android target 生效，所以在
 > Windows 上直接跑裸 `cargo check`（不带 `--target`）会编译失败，看着像代码坏了。
@@ -149,9 +143,7 @@ Ommega 参考并借鉴了以下开源项目，在此致谢（排名不分先后�
 | KeyAttestation | vvb2060 | [vvb2060/KeyAttestation](https://github.com/vvb2060/KeyAttestation) |
 | TEESimulator-RS | Enginex0 | [Enginex0/TEESimulator-RS](https://github.com/Enginex0/TEESimulator-RS) |
 | PathMask | Andrea-lyz | [Andrea-lyz/LKM-PathMask](https://github.com/Andrea-lyz/LKM-PathMask) |
-| PlayIntegrityFix | KOWX712 | [KOWX712/PlayIntegrityFix](https://github.com/KOWX712/PlayIntegrityFix) |
 | Duck-ToolBox | eltavine | [eltavine/Duck-ToolBox](https://github.com/eltavine/Duck-ToolBox) |
-| Zygisk API | Paskal Sitepu | [zygisk-api](https://crates.io/crates/zygisk-api) |
 
 ## 交流与支持
 

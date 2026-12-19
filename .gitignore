@@ -10,20 +10,13 @@ ommega-三端全量-20260822-v3/
 
 # ===== 构建缓存 / 中间产物 =====
 **/target/
-**/.gradle/
-**/.kotlin/
-**/app/build/
 **/source/build/
 **/node_modules/
-**/*.iml
 **/__pycache__/
 **/*.pyc
 
 # ===== 本地环境配置（含本地路径/签名私钥）=====
 **/.cargo/
-**/local.properties
-**/debug.keystore
-**/.idea/
 
 # ===== 密钥 / 证书 / 日志 / 数据库 =====
 **/.env
@@ -62,7 +55,6 @@ server/run-dev/
 # ===== 构建产物（只发 Release 附件，不入库）=====
 /a-side/build/
 /b-side/build/
-/b-app/build/
 /server/build/
 
 # Cindy 的工作树目录（工具自己的，不属于本仓库）

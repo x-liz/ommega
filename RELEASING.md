@@ -7,9 +7,8 @@
 三端同号，唯一来源是仓库根的 `VERSION`：
 
 - `a-side/source/Cargo.toml`、`b-side/source/Cargo.toml`、`server/source/Cargo.toml` 的
-  `version` 必须跟它一致。`build.py` 会逐个核对，不一致直接退出（「两个都要改，别只改一个」）
-- b-app（`b-app/source/app/build.gradle.kts`）和 server（`src/config.rs`）都是直接读这个文件，
-  不用单独改
+  `version` 必须跟它一致。A/B 端 `build.py` 会逐个核对，server 的 `version_tests` 也会强制
+  `Cargo.toml` 与仓库根 `VERSION` 一致，不一致直接报错
 
 versionCode 由版本号推出：`major * 1000000 + minor * 1000 + patch`，模块那边还会再加一个
 偏移，下面单独说。
@@ -31,8 +30,6 @@ versionCode 由版本号推出：`major * 1000000 + minor * 1000 + patch`，模�
 - 万一又要同版本号重发，把那一端的 `VERSION_CODE_OFFSET` 往上加（10 → 11 → 12 → 13），不要手工传
   `--version-code`，那个参数只是应急口子
 - 目前的偏移：A 端 17（2026-10-09 热修 #4，1.6.8 → 1006025），B 端 13（2026-10-11 Android 17 兼容热修，1.6.8 → 1006021）
-- b-app 没这东西（它没重发过），一直是纯公式值，1.6.4 是 `1006004`，跟模块不是一套数，
-  不要拿它对账
 
 ## 发版步骤
 
@@ -53,7 +50,6 @@ versionCode 由版本号推出：`major * 1000000 + minor * 1000 + patch`，模�
 | --- | --- | --- |
 | A 端模块 | `a-side/source` | `python build.py --release` |
 | B 端模块 | `b-side/source` | `python build.py --release` |
-| b-app | `b-app/source` | `./gradlew :app:assembleRelease`（Windows 用 `gradlew.bat`） |
 | 服务端 | `server/source` | `cargo build --release --target <triple>` |
 
 服务端的二进制落在 `server/source/target/<triple>/release/`，不是 `target/release/`。

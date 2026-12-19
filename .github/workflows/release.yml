@@ -1,12 +1,9 @@
 # 发版：编三端产物并挂到 GitHub Release 上。
 #
-# 产物一共五样：A 端 zip、B 端 zip、b-app 的 APK、服务端 Linux(musl) 二进制、
+# 产物一共四样：A 端 zip、B 端 zip、服务端 Linux(musl) 二进制、
 # 服务端 Windows 二进制。以前后两样得在自己电脑上单独编，现在一起在这儿出。
 #
 # 本地兜底 SOTER 的默认 ATTK 与各 UID 的 ASK 均由设备运行时生成并保存。
-#
-# b-app 的签名还是得固定：debug.keystore 被 .gitignore 排除（里面有私钥），但从 secret
-# `B_APP_KEYSTORE_B64` 还原，保证每次发出来的 APK 签名一致，能覆盖升级。
 #
 # 手动触发：
 #   gh workflow run release.yml -f tag=v1.7.9
@@ -117,69 +114,6 @@ jobs:
           # A 端 zip 里有运行时材料，artifact 对登录用户可下，默认存 90 天，少留一份副本。
           retention-days: 1
 
-  b-app:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: 装 JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      # `yes | sdkmanager` 配上 `set -o pipefail` 会因为 yes 收到 SIGPIPE 而
-      # 整条管道返回非零（日志里那句 `yes: standard output: Broken pipe`），
-      # 把 `yes` 的退出码吃掉就行。许可在 runner 上本来就已经接受过。
-      - name: 装 Android SDK 平台
-        run: |
-          set -uo pipefail
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKM" ]; then
-            echo "runner 上没有 $SDKM" >&2
-            exit 1
-          fi
-          { yes 2>/dev/null || true; } | "$SDKM" --licenses >/dev/null 2>&1 || true
-          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
-
-      - name: 取 gradle 缓存
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('b-app/source/**/*.gradle*', 'b-app/source/gradle/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      # 签名密钥也走 secret：仓库里那份 debug.keystore 是被 .gitignore 挡住的。
-      # 少了它 AGP 会打出未签名的包，装不上。
-      - name: 还原签名密钥
-        working-directory: b-app/source
-        env:
-          KEYSTORE_B64: ${{ secrets.B_APP_KEYSTORE_B64 }}
-        run: |
-          set -euo pipefail
-          if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "缺少 secret B_APP_KEYSTORE_B64（base64 后的 debug.keystore）" >&2
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > debug.keystore
-          keytool -list -keystore debug.keystore -storepass android | tail -2
-
-      - name: 编 APK
-        working-directory: b-app/source
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: b-app-apk
-          path: b-app/source/app/build/outputs/apk/release/app-release.apk
-          retention-days: 1
-
   server:
     strategy:
       fail-fast: false
@@ -250,7 +184,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [build, b-app, server]
+    needs: [build, server]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
@@ -268,7 +202,6 @@ jobs:
             out=$(basename "$f" | sed -E 's/-[0-9a-f]{7}\.zip$/.zip/')
             mv "$f" "dist/$out"
           done
-          mv dist/b-app-apk/app-release.apk dist/client-b-app-release.apk
           find dist -maxdepth 1 -type f | sort
 
       # 用 gh 直接把附件挂到已有 release 上（同名附件会被替换）。
@@ -284,7 +217,6 @@ jobs:
           gh release upload "$TAG" \
             dist/ommega-a-release-*.zip \
             dist/ommega-b-release-*.zip \
-            dist/client-b-app-release.apk \
             dist/server-relay_rs/relay_rs \
             dist/server-relay_rs.exe/relay_rs.exe \
             --clobber

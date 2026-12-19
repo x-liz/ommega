@@ -27,7 +27,7 @@ fi
 mkdir -p "$DATA_ROOT/logs" "$DATA_ROOT/data" 2>/dev/null
 chown root:keystore "$DATA_ROOT" 2>/dev/null
 chown keystore:keystore "$DATA_ROOT/logs" 2>/dev/null
-# data/ 同时是 keymaster 数据库、SOTER ATTK 缓存和面板 PIF/RKP 的落盘处。
+# data/ 同时是 keymaster 数据库、SOTER ATTK 缓存和面板 RKP 的落盘处。
 # soter_store 会检查这个目录的 uid 必须等于 keystore；设成 root:keystore 会让
 # SOTER ATTK 生成直接 PermissionDenied。必须 keystore:keystore。
 chown keystore:keystore "$DATA_ROOT/data" 2>/dev/null

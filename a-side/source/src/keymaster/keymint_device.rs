@@ -1471,9 +1471,9 @@ fn init_keymint_ta(security_level: SecurityLevel, config: &Config) -> Result<Key
         dev,
         allowed_aidl_versions,
     );
-    // PIF only rewrites the certificate extension; the TA's real HAL/boot
-    // patch levels stay untouched for key characteristics and upgrade checks.
-    ta.set_attestation_patchlevels(pif_attestation_patchlevels());
+    // The certificate-only override mirrors patch.state; the TA's real
+    // HAL/boot patch levels stay untouched for characteristics and upgrades.
+    ta.set_attestation_patchlevels(attestation_patchlevels_from_state());
     bootstrap_auth_token_hmac(&mut ta, &config.crypto)?;
 
     let hal_info = populate_hal_info_from(
@@ -1540,33 +1540,10 @@ pub fn localize_auth_token_for_ommega(auth_token: &HardwareAuthToken) -> Result<
     get_keymint_wrapper(SecurityLevel::TRUSTED_ENVIRONMENT)?.localize_auth_token(auth_token)
 }
 
-/// PIF patch levels used only inside generated attestation certificates.
-///
-/// Returns `None` when PIF is disabled so the TA keeps the device's real
-/// `hal_info`/`boot_info` levels. The date is expanded by the same helper the
-/// remote relay path uses (`remote::pif_patch_levels`), so local and remote
-/// certificates agree on the PIF date.
-fn pif_attestation_patchlevels_from(
-    snapshot: &crate::pif_state::PifSnapshot,
-) -> Option<(u32, u32, u32)> {
-    if !snapshot.enabled {
-        return None;
-    }
-    snapshot
-        .security_patch
-        .as_deref()
-        .and_then(crate::remote::pif_patch_levels)
-}
-
-fn pif_attestation_patchlevels() -> Option<(u32, u32, u32)> {
-    pif_attestation_patchlevels_from(&crate::pif_state::snapshot())
-}
-
-/// Apply/clear the certificate-only PIF patch override on live TA instances.
+/// Apply/clear the certificate-only patch override on live TA instances.
 ///
 /// This deliberately leaves `hal_info`/`boot_info` alone: key characteristics,
-/// upgrade checks and RKP keep the device's real patch levels.  `None` on
-/// disable guarantees no PIF values survive in later certificates.
+/// upgrade checks and RKP keep the device's real patch levels.
 pub(crate) fn apply_attestation_patch_levels(levels: Option<(u32, u32, u32)>) -> Result<()> {
     let _lifecycle = KM_WRAPPER_LIFECYCLE
         .lock()
@@ -1588,14 +1565,7 @@ pub(crate) fn apply_attestation_patch_levels(levels: Option<(u32, u32, u32)>) ->
     Ok(())
 }
 
-/// 按当前 PIF 快照更新证书里的补丁级别（PIF 关闭时回到 HAL 启动时的值）。
-///
-/// 注意：现在证书的补丁级别统一跟 `patch.state`（见 `pif_state::refresh_and_apply`），
-/// 这个函数只留给"PIF 开关变化、但 patch.state 还没来得及重算"的瞬间兜底。
-/// 证书里的三处补丁级别：只认 `patch.state`（唯一真相），出证前现读。
-///
-/// 以前这条覆盖值是 PIF 快照算出来的，进程内缓存着；daemon 改了 patch.state 之后
-/// 证书还写着上一份 PIF 的日期（zygisk 关掉也照样写），跟属性和链对不上。
+/// 证书里的三处补丁级别只认 `patch.state`（唯一真相），出证前现读。
 fn attestation_patchlevels_from_state() -> Option<(u32, u32, u32)> {
     let levels = crate::patch_policy::read_state()?;
     fn yyyymm(date: &str) -> Option<u32> {
@@ -1612,16 +1582,12 @@ fn attestation_patchlevels_from_state() -> Option<(u32, u32, u32)> {
         ((1..=12).contains(&month) && (1..=31).contains(&day))
             .then_some(year * 10000 + month * 100 + day)
     }
-    // AOSP 的形状：os 是 YYYYMM，vendor / boot 是 YYYYMMDD（跟 remote::pif_patch_levels 一致）。
+    // AOSP 的形状：os 是 YYYYMM，vendor / boot 是 YYYYMMDD。
     Some((
         yyyymm(levels.os.as_deref()?)?,
         yyyymmdd(levels.vendor.as_deref()?)?,
         yyyymmdd(levels.boot.as_deref()?)?,
     ))
-}
-
-pub(crate) fn reapply_pif_attestation_patchlevels() -> Result<()> {
-    apply_attestation_patch_levels(attestation_patchlevels_from_state())
 }
 
 /// 每次出证前把覆盖值刷成当前 `patch.state`：daemon 可能在任意时刻改过它。
@@ -1635,7 +1601,7 @@ pub fn apply_runtime_config_update(
     candidate: Config,
     update_patchlevels: bool,
     security_patch_update: Option<(String, Option<String>)>,
-) -> Result<bool> {
+) -> Result<()> {
     let patchlevels = if update_patchlevels {
         let hal_info = populate_hal_info_from(
             &candidate.trust.os_version.to_string(),
@@ -1705,10 +1671,11 @@ pub fn apply_runtime_config_update(
     // under this write lock: the attestation path needs no generation check and
     // performs no file or property I/O.
     let next_generation = crate::config::generation() + 1;
-    let pif_next = crate::pif_state::snapshot_for_config(&candidate, next_generation);
+    let patch_next = crate::patch_state::snapshot_for_config(&candidate, next_generation);
     *runtime = candidate;
     crate::config::note_config_published();
-    Ok(crate::pif_state::install(pif_next))
+    crate::patch_state::install(patch_next);
+    Ok(())
 }
 
 pub fn clear_initialized_attestation_caches() {
@@ -1820,45 +1787,6 @@ mod tests {
         assert_eq!(extract_boot_patchlevel("2025-06-05").unwrap(), 20250605);
         assert_eq!(extract_boot_patchlevel("20000000").unwrap(), 20000000);
         assert!(extract_boot_patchlevel("unavailable").is_err());
-    }
-
-    #[test]
-    fn pif_attestation_patchlevels_only_apply_when_enabled() {
-        let snapshot = |enabled: bool, patch: Option<&str>| crate::pif_state::PifSnapshot {
-            enabled,
-            security_patch: patch.map(str::to_string),
-            patch_levels: crate::pif_state::PatchLevels::default(),
-            generation: 0,
-        };
-        assert_eq!(
-            pif_attestation_patchlevels_from(&snapshot(false, Some("2026-08-05"))),
-            None
-        );
-        assert_eq!(
-            pif_attestation_patchlevels_from(&snapshot(true, Some("2026-08-05"))),
-            Some((202608, 20260805, 20260805))
-        );
-        assert_eq!(
-            pif_attestation_patchlevels_from(&snapshot(true, None)),
-            None
-        );
-    }
-
-    /// The local TA and the remote relay must report the same three patch levels
-    /// for the same PIF date, otherwise one certificate would contradict the
-    /// other for the same device. Both now share `remote::pif_patch_levels`.
-    #[test]
-    fn pif_patch_levels_match_the_remote_relay_expansion() {
-        let snapshot = crate::pif_state::PifSnapshot {
-            enabled: true,
-            security_patch: Some("2026-08-05".to_string()),
-            patch_levels: crate::pif_state::PatchLevels::default(),
-            generation: 0,
-        };
-        assert_eq!(
-            pif_attestation_patchlevels_from(&snapshot),
-            crate::remote::pif_patch_levels("2026-08-05")
-        );
     }
 
     #[test]

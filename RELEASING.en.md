@@ -7,10 +7,9 @@
 All three parts share one number; the single source of truth is `VERSION` at the repository root:
 
 - the `version` in `a-side/source/Cargo.toml`, `b-side/source/Cargo.toml` and
-  `server/source/Cargo.toml` must match it. `build.py` checks them one by one and exits on a
-  mismatch ("both have to change, not just one")
-- b-app (`b-app/source/app/build.gradle.kts`) and the server (`src/config.rs`) read the file
-  directly, so they need no separate edit
+  `server/source/Cargo.toml` must match it. The A/B `build.py` scripts check them one by one, and
+  the server's `version_tests` also force `Cargo.toml` to match the root `VERSION` file; a mismatch
+  fails immediately
 
 The versionCode is derived from the version: `major * 1000000 + minor * 1000 + patch`, plus an
 offset for the modules, described separately below.
@@ -36,8 +35,6 @@ That gap of 10 is where `VERSION_CODE_OFFSET` comes from, hence:
   (10 -> 11 -> 12 -> 13); do not pass `--version-code` by hand, that parameter is an emergency hatch only
 - current offsets: A side 17 (hotfix #4 on 2026-10-09, 1.6.8 -> 1006025), B side 13 (Android 17
   compatibility hotfix on 2026-10-11, 1.6.8 -> 1006021)
-- b-app has none of this (it was never re-released): it always uses the plain formula value,
-  `1006004` for 1.6.4, which is not the same series as the modules — do not use it for checks
 
 ## Release steps
 
@@ -59,7 +56,6 @@ That gap of 10 is where `VERSION_CODE_OFFSET` comes from, hence:
 | --- | --- | --- |
 | A-side module | `a-side/source` | `python build.py --release` |
 | B-side module | `b-side/source` | `python build.py --release` |
-| b-app | `b-app/source` | `./gradlew :app:assembleRelease` (`gradlew.bat` on Windows) |
 | Server | `server/source` | `cargo build --release --target <triple>` |
 
 The server binary lands in `server/source/target/<triple>/release/`, not `target/release/`.

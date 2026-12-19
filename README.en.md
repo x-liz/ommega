@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-Ommega is a three-part remote TEE attestation system: the A side issues the requests, the B side provides real hardware TEE capability, and the server relays and schedules between them. Attestation, signing and decryption requests made by apps on the A side are forwarded through the server to the B side, executed by that machine's real hardware TEE (KeyMint / StrongBox), and returned unchanged. The B side also has a companion management app (b-app).
+Ommega is a three-part remote TEE attestation system: the A side issues the requests, the B side provides real hardware TEE capability, and the server relays and schedules between them. Attestation, signing and decryption requests made by apps on the A side are forwarded through the server to the B side, executed by that machine's real hardware TEE (KeyMint / StrongBox), and returned unchanged.
 
 Current version and downloads are on the [Releases](https://github.com/jiyin004-jpg/ommega/releases) page.
 
@@ -13,7 +13,6 @@ Current version and downloads are on the [Releases](https://github.com/jiyin004-
 | **A side (a-side)** | Request side. A keymint daemon plus an injector intercepts this machine's keystore calls and forwards them to the remote B side | Magisk module (arm64-v8a / armeabi-v7a / x86 / x86_64) | Flash the zip with Magisk / KernelSU |
 | **B side (b-side)** | Provider side. A relay daemon long-polls the server for tasks and hands them to the local hardware TEE, then returns the result | Magisk module (arm64-v8a / x86_64) | Flash the zip with Magisk / KernelSU |
 | **Server** | Relay and scheduling. Task queue, device management, card billing, keybox management, public status page | Standalone binary | Deploy on Linux x86_64 / Windows x86_64 |
-| **B-side app (b-app)** | Management UI for the B side: device status, connection settings | Android APK | Install the APK directly |
 
 ## Features
 
@@ -21,7 +20,6 @@ Current version and downloads are on the [Releases](https://github.com/jiyin004-
 - **Remote signing and decryption**: key operations on the A side are forwarded in full and executed inside the B side's real TEE
 - **KeyMint version adaptation**: detects and supports the KeyMint HAL interface of different Android versions
 - **StrongBox first, with a fallback policy**: prefers the StrongBox security level and handles the unavailable case according to policy
-- **Built-in PIF**: spoofs the model/fingerprint inside GMS and Play Store (requires Zygisk Next)
 - **Local RKP Keybox issuance**: obtains a real certificate chain from Google through the device's own hardware RKP, then imports it after confirmation
 - **Public device status page**: the server exposes a public page showing which devices are online
 - **Card billing**: card purchase, activation and usage accounting built into the server
@@ -37,17 +35,15 @@ Cards: <https://jiyin004.dedyn.io/shop/>
 |------|-------|
 | Cards (official store) | `https://jiyin004.dedyn.io/shop/` |
 | Online device status | `http://110.40.170.96:10886/status/` |
-| Config URL (same for A side / B side / app) | `http://110.40.170.96:10886` |
+| Config URL (same for A side / B side) | `http://110.40.170.96:10886` |
 | A-side token | `aY7kRSDDR6PMmamlKwtgf7mQgr-X5uFd` |
 | B-side token | `Mytju8b0_lhLlqTKcEUhuwSbAsAtjom0` |
 | Device ID (B-side default, and the machine pre-registered on the official service) | `device-b-2` |
 
 ### B-side setup (on a **locked** device)
 
-> The B side only needs the module. `client-b-app-release.apk` is a display/demo page with no real attestation role — install it or not, it makes no difference.
-
 1. Flash `ommega-b-release-<version>.zip` from [Releases](https://github.com/jiyin004-jpg/ommega/releases) and reboot (one zip carries both arm64-v8a and x86_64; the installer picks the one matching the device)
-2. Edit `/data/adb/ommega/relay.conf` and fill in the official settings:
+2. Edit `/data/adb/ommega-b/conf/relay.conf` and fill in the official settings:
 
 ```
 OMMEGA_RELAY_SERVER=http://110.40.170.96:10886
@@ -55,7 +51,7 @@ OMMEGA_RELAY_DEVICE_ID=device-b-2
 OMMEGA_RELAY_TOKEN=Mytju8b0_lhLlqTKcEUhuwSbAsAtjom0
 ```
 
-3. Run `touch /data/adb/ommega/restart.all` to restart the relay service
+3. Run `touch /data/adb/ommega-b/run/restart.all` to restart the relay service
 
 ### A-side setup (a-side module)
 
@@ -91,12 +87,11 @@ ommega/
 ├── .cargo-husky/hooks/      # pre-commit hook scripts (installed into .git/hooks by cargo-husky; format check only)
 ├── a-side/source/           # A-side (Magisk module) Rust sources: keymint daemon + ommega-inject payload
 ├── b-side/source/           # B-side (Magisk module) Rust sources: relay daemon
-├── b-app/source/            # B-side Android app (Kotlin + Gradle)
 ├── server/source/           # server Rust sources + operations scripts
 └── VERSION                  # version number shared by all three
 ```
 
-The repository holds sources and documentation only; build products (module zips, APK, server binaries) are published exclusively as Release assets.
+The repository holds sources and documentation only; build products (module zips, server binaries) are published exclusively as Release assets.
 
 ### Server deployment
 
@@ -106,7 +101,7 @@ The repository holds sources and documentation only; build products (module zips
 2. Create and fill in `.env` following the format of `server/source/.env.pay.example`: RELAY_TOKEN, MySQL connection, TLS certificates, HTTP/HTTPS ports (default 10886 / 8443)
 3. Run the binary and the deployment is done — the admin backend and the device status page are available immediately
 
-### Building the modules and the app
+### Building the modules
 
 - A/B modules: run `python build.py --release` under `a-side/source` and `b-side/source` to produce a zip.
   By default this yields a **single zip carrying every supported ABI** (A side: arm64-v8a / armeabi-v7a /
@@ -114,9 +109,8 @@ The repository holds sources and documentation only; build products (module zips
   architecture and extracts the matching `libs/<abi>/` binaries; the runtime daemon scripts also pick
   their binary by `ro.product.cpu.abi` rather than by directory order. Use `--abi <name>` to include
   only the named ABI (still a single package, repeatable), and `--split` to emit one zip per ABI.
-- B-side app: run `./gradlew :app:assembleRelease` under `b-app/source` to produce the APK (`gradlew.bat` on Windows)
 
-After building, upload the zips / APK / server binaries as Release assets; they do not need to be committed.
+After building, upload the zips / server binaries as Release assets; they do not need to be committed.
 
 > Development note: `b-side` depends on `rsproperties`, which only applies to Linux / Android targets,
 > so a bare `cargo check` on Windows (without `--target`) fails and looks like broken code. Add the

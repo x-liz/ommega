@@ -224,7 +224,7 @@ pub(crate) fn runtime_root_of_trust() -> ([u8; 32], [u8; 32], bool, u32) {
 
 pub(crate) fn resolve_patch_levels(trust: &RawTrustConfig) -> Result<ResolvedPatchLevels> {
     let mut resolved = resolve_patch_levels_legacy(trust)?;
-    // 三处补丁以 daemon 落地的 `patch.state` 为准：PIF / 面板伪装 / config.toml /
+    // 三处补丁以 daemon 落地的 `patch.state` 为准：面板伪装 / config.toml /
     // 设备真值这一套优先级已经在那儿算过一次。这里再推导一遍，就会出现「证书和
     // 属性各说一套」——之前上报读属性、属性又被远端刷写那个环就是这么来的。
     //

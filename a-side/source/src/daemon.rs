@@ -853,9 +853,8 @@ fn idle_tick(last_sync: &mut std::time::Instant) {
 fn watch_props_conf() -> bool {
     use std::sync::Mutex;
     type Stamp = Option<std::time::SystemTime>;
-    /// props.conf 的内容、它的修改时间、PIF profile 的修改时间、config.toml 的修改时间、
-    /// 以及“zygisk 在不在跑”：PIF 只有 zygisk 跑起来才算一档来源，开关翻转也得重算。
-    type Baseline = (Option<String>, Stamp, Stamp, Stamp, bool);
+    /// props.conf 的内容、它的修改时间、config.toml 的修改时间。
+    type Baseline = (Option<String>, Stamp, Stamp);
     // `None` = 还没取过基线。
     static LAST: Mutex<Option<Baseline>> = Mutex::new(None);
 
@@ -866,13 +865,8 @@ fn watch_props_conf() -> bool {
         apply_patch_props(&levels);
     }
 
-    const PIF_PROFILE: &str = crate::consts::PIF_PROFILE;
     let current = fs::read_to_string(PROPS_CONF).ok();
     let mtime = fs::metadata(PROPS_CONF)
-        .and_then(|meta| meta.modified())
-        .ok();
-    // PIF 开关/机型变了也要重算：它优先级最高，面板保存不会碰 props.conf。
-    let pif_mtime = fs::metadata(PIF_PROFILE)
         .and_then(|meta| meta.modified())
         .ok();
     // config.toml 的 [trust] 也是补丁的一档来源：手改它之后 daemon 要重算，
@@ -880,7 +874,6 @@ fn watch_props_conf() -> bool {
     let config_mtime = fs::metadata(crate::consts::CONFIG_TOML)
         .and_then(|meta| meta.modified())
         .ok();
-    let zygisk_running = crate::zygisk::running();
     let mut guard = match LAST.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -888,21 +881,17 @@ fn watch_props_conf() -> bool {
     match guard.as_ref() {
         None => {
             // 基线：开机时 normalize_all() 已经按当前内容算过一次。
-            *guard = Some((current, mtime, pif_mtime, config_mtime, zygisk_running));
+            *guard = Some((current, mtime, config_mtime));
             return false;
         }
-        Some((previous, previous_mtime, previous_pif, previous_config, previous_zygisk)) => {
-            if *previous == current
-                && mtime == *previous_mtime
-                && pif_mtime == *previous_pif
-                && config_mtime == *previous_config
-                && zygisk_running == *previous_zygisk
+        Some((previous, previous_mtime, previous_config)) => {
+            if *previous == current && mtime == *previous_mtime && config_mtime == *previous_config
             {
                 return false;
             }
         }
     }
-    *guard = Some((current, mtime, pif_mtime, config_mtime, zygisk_running));
+    *guard = Some((current, mtime, config_mtime));
     drop(guard);
 
     log("property configuration changed; refreshing runtime state");
@@ -1818,7 +1807,7 @@ fn normalize_all() {
 
 /// 三处补丁：采集 → 解析 → 落 `patch.state` → 写属性。
 ///
-/// 优先级只在 `patch_policy` 里定义一次（PIF → 伪装参数 → config.toml → 真值），
+/// 优先级只在 `patch_policy` 里定义一次（伪装参数 → config.toml → 真值），
 /// 这里不做任何判断，也不自己去读属性。
 fn refresh_patch_levels() {
     let candidates = patch_policy::collect();
@@ -2029,7 +2018,7 @@ fn sync_remote_identity() {
     }
 
     // 远端证书里的补丁值只记录在 remote_identity 里备查：属性、上报、出证
-    // 统一由 `refresh_patch_levels` 按「PIF > 伪装 > 真值」决定，远端不参与。
+    // 统一由 `refresh_patch_levels` 按「伪装 > config.toml > 真值」决定，远端不参与。
 
     lock_down_boot_state();
 

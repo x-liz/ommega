@@ -41,9 +41,7 @@ pub mod logging;
 pub mod macros;
 pub mod ommega_data;
 pub mod patch_policy;
-pub mod pif_profile;
-pub mod pif_spoof;
-pub mod pif_state;
+pub mod patch_state;
 pub mod plat;
 pub mod proto;
 pub mod remote;
@@ -58,7 +56,6 @@ pub mod stealth;
 pub mod utils;
 pub mod watchdog;
 pub mod webui_cli;
-pub mod zygisk;
 
 include!(concat!(env!("OUT_DIR"), "/aidl.rs"));
 // include!( "./aidl.rs"); // for development only
@@ -693,9 +690,9 @@ fn run() -> Result<()> {
         info!("OMMEGA_KEEP_ROOT=1: staying root (skroot fallback)");
     }
 
-    // Cache the panel's PIF state/patch once and keep it fresh off the
+    // Cache the effective patch levels once and keep them fresh off the
     // attestation path (file watcher + slow periodic refresh).
-    crate::pif_state::start();
+    crate::patch_state::start();
     crate::att_mgr::start();
 
     crate::keymaster::metrics_store::update_keystore_crash_count();

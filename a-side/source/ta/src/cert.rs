@@ -848,9 +848,9 @@ pub struct AuthorizationList<'a> {
     pub rot_info: Option<Vec<u8>>,
     pub app_id: Option<Cow<'a, [u8]>>,
     pub module_hash: Option<Cow<'a, [u8]>>,
-    /// Certificate-only patch-level overrides.  Keeping them here (instead of
+    /// Certificate-only patch-level overrides. Keeping them here (instead of
     /// cloning the whole authorization list) lets ordinary certificate
-    /// generation stay allocation-free when PIF is enabled.
+    /// generation stay allocation-free.
     os_patchlevel_override: Option<u32>,
     vendor_patchlevel_override: Option<u32>,
     boot_patchlevel_override: Option<u32>,

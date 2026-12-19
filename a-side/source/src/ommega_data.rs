@@ -1,9 +1,7 @@
 //! Shared private storage and cross-process lock for panel-driven features.
 //!
-//! PIF profiles and RKP issuance results live under the same `data/` tree the
-//! keystore database uses.  Every mutating operation takes the same exclusive
-//! `flock`, so the WebUI cannot run an RKP issuance while a PIF profile write is
-//! in flight (and vice versa).
+//! RKP issuance results live under the same `data/` tree the keystore database
+//! uses. Every mutating panel operation takes the same exclusive `flock`.
 
 use std::{
     fs::{File, OpenOptions},
@@ -23,7 +21,7 @@ pub const DATA_ROOT: &str = "/data/misc/keystore/ommega/data";
 /// Root-private staging area for locally issued RKP Keyboxes.
 pub const RKP_ARTIFACTS_ROOT: &str = "/data/misc/keystore/ommega/data/rkp-artifacts";
 
-/// Serializes panel-driven writes (PIF profile / RKP issuance).  Deliberately a
+/// Serializes panel-driven writes (RKP issuance). Deliberately a
 /// separate file so it never contends with soter_store's directory flock.
 const PANEL_LOCK_NAME: &str = ".panel.lock";
 
@@ -102,69 +100,4 @@ pub fn lock_data_operation(create: bool) -> Result<File> {
         bail!("another ommega panel operation is in progress");
     }
     Ok(lock)
-}
-
-/// Kill every process whose `cmdline` starts with one of `names` or with
-/// `name:` (Android app sub-processes).  Best effort: a process that exits
-/// mid-scan is not an error.
-pub fn kill_processes_matching(names: &[&str]) -> Result<()> {
-    kill_processes_where(|name| names.iter().any(|base| process_name_matches(name, base)))
-}
-
-/// 杀掉属于这些包的全部进程：包名本身、`pkg:子进程`、`pkg.子进程`（GMS 那种
-/// `com.google.android.gms.unstable` 就是点分子进程）。
-pub fn kill_package_processes(packages: &[&str]) -> Result<()> {
-    kill_processes_where(|name| {
-        packages
-            .iter()
-            .any(|package| process_in_package(name, package))
-    })
-}
-
-fn kill_processes_where(mut matched: impl FnMut(&str) -> bool) -> Result<()> {
-    for entry in std::fs::read_dir("/proc").context("scan /proc")? {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<libc::pid_t>().ok())
-        else {
-            continue;
-        };
-        if pid <= 0 || pid == unsafe { libc::getpid() } {
-            continue;
-        }
-        let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
-            continue;
-        };
-        let Some(name) = raw.split(|byte| *byte == 0).next() else {
-            continue;
-        };
-        let Ok(name) = std::str::from_utf8(name) else {
-            continue;
-        };
-        if matched(name) {
-            // Process may already be gone; ignore ESRCH.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn process_name_matches(name: &str, base: &str) -> bool {
-    name == base
-        || name
-            .strip_prefix(base)
-            .is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1)
-}
-
-/// 进程是否属于这个包：包名本身，或 `:` / `.` 开头的子进程后缀。
-pub(crate) fn process_in_package(name: &str, package: &str) -> bool {
-    name.strip_prefix(package).is_some_and(|suffix| {
-        suffix.is_empty()
-            || (suffix.len() > 1 && (suffix.starts_with(':') || suffix.starts_with('.')))
-    })
 }

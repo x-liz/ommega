@@ -362,7 +362,7 @@ fn log_runtime_identity(role: &str) {
 }
 
 fn main() {
-    // 面板的一次性命令（PIF / RKP）：必须在自举和注入器逻辑之前处理，否则会被
+    // 面板的一次性命令（RKP）：必须在自举和注入器逻辑之前处理，否则会被
     // 当成 daemon 或把自己隐藏掉，WebUI 拿不到 stdout。
     if let Some(code) = ommega::webui_cli::try_run() {
         std::process::exit(code);

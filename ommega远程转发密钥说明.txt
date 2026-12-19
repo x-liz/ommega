@@ -16,7 +16,7 @@ Ommega 是一套分布式 Android 密钥认证转发系统，
 系统由三个部分组成：
 
   A端      认证发起端，部署 Magisk 模块
-  B端      认证执行端（真机），部署 Magisk 模块 或 独立 APP
+  B端      认证执行端（真机），部署 Magisk 模块
   服务器   中转节点，负责任务调度、设备管理、Token 发放
 
 工作流程：
@@ -45,10 +45,6 @@ keysttestation 等开源项目源码，主要基于 OhMyKeymint
 
   B端模块:   ommegaclient-b-release-arm64-v8a-1.3.0-20260822.zip
              （B端 Magisk 模块，可满足三绿检测）
-
-  B端APP:    client-b-app-release.apk
-             （B端独立 APP，与模块二选一，无法满足三绿检测）
-
 
 【三、服务器部署】
 
@@ -281,9 +277,9 @@ keysttestation 等开源项目源码，主要基于 OhMyKeymint
      残留数据目录 /data/adb/ommega 可手动删除
 
 
-【六、B端部署（两种方案二选一）】
+【六、B端部署】
 
-  ── 方案一: Magisk 模块版（可满足三绿检测，推荐）──
+  ── Magisk 模块版（可满足三绿检测，推荐）──
 
 6.1 环境要求
 
@@ -365,30 +361,6 @@ keysttestation 等开源项目源码，主要基于 OhMyKeymint
      sh /data/adb/modules/ommegaclient_b/service.sh
 
    旧进程自动清理，新进程接管。
-
-  ── 方案二: 独立 APP 版（无法满足三绿检测）──
-
-6.7 环境要求
-
-   - 无需 Root，兼容绝大多数 Android 设备
-   - 限制: 无法满足三绿检测
-
-6.8 安装与配置
-
-   1. 安装 client-b-app-release.apk
-   2. 打开 APP 填写:
-      - 服务器地址: http://你的服务器IP:10886
-      - 设备ID: 自定义（如 device-b-1）
-      - Token: 服务器 .env 中 RELAY_TOKEN
-      - TLS跳过校验: 使用 HTTPS 且非正式证书时开启（默认开启）
-   3. 保存后 APP 自动启动后台转发服务
-
-6.9 验证
-
-   APP 界面显示连接状态；
-   服务器后台「设备管理」可见该设备在线。
-   开机或打开 APP 时自动启动转发服务。
-
 
 【七、管理后台】
 
@@ -480,7 +452,7 @@ keysttestation 等开源项目源码，主要基于 OhMyKeymint
       建库建表 → .env 配置 MYSQL_URL → 重启服务
 
    □ 第3步 B端设备（见【六】）
-      安装模块/APP → 配置 relay.conf（地址、设备ID、Token）
+      安装模块 → 配置 relay.conf（地址、设备ID、Token）
       → 确认模块运行 → 后台可见设备在线
 
    □ 第4步 A端设备（见【五】）

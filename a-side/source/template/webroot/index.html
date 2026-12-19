@@ -357,7 +357,6 @@
   button.btn[disabled]{opacity:.5}
   .tool-fieldset{min-width:0;margin:0;padding:0;border:0}
   .tool-fieldset button:disabled,.sw:disabled{opacity:.5}
-  #pif-state-actions[hidden]{display:none}
   .rkp-section{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
   .rkp-section h3{margin:0 0 8px;font-size:14px;font-weight:650}
   .rkp-protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -378,17 +377,6 @@
   .rkp-item .acts button{flex:1 1 40%}
   .rkp-item .acts .danger{color:var(--bad)}
   .tool-status{color:var(--dim);font-size:13px}
-  .pif-device-actions{display:flex;justify-content:flex-end;margin:0 0 8px}
-  /* Zygisk 未运行时：整页卡片一起模糊、点不动（状态在概览页也有一份，这里糊掉不影响判断） */
-  #settings-pif{position:relative}
-  #settings-pif.zygisk-off > .card{filter:blur(3px);pointer-events:none;user-select:none}
-  #settings-pif.zygisk-off #zygisk-hint{display:block}
-  /* Zygisk 没在跑时，模糊之上盖一条提示，说明这一页为什么不能操作 */
-  #zygisk-off-overlay{display:none}
-  #settings-pif.zygisk-off #zygisk-off-overlay{display:flex;position:absolute;inset:0;z-index:6;
-    align-items:flex-start;justify-content:center;pointer-events:none;padding:18px 24px 0}
-  #zygisk-off-overlay span{background:var(--card);border:1px solid var(--line);color:var(--fg);
-    border-radius:999px;padding:8px 18px;font-size:14px;font-weight:650;box-shadow:var(--card-shadow)}
   .kv{display:flex;gap:10px;font-size:13px;padding:6px 0;border-top:1px solid var(--line)}
   .kv:first-of-type{border-top:0}
   .kv span:first-child{color:var(--dim);flex:0 0 104px}
@@ -705,7 +693,6 @@
         <div class="runtime-card"><b>keystore2</b><div class="runtime-state"><i class="dot" id="dot-keystore"></i><span id="st-keystore" data-i18n="status.unknown"></span></div></div>
         <div class="runtime-card"><b>adbr</b><div class="runtime-state"><i class="dot" id="dot-adbr"></i><span id="st-adbr" data-i18n="status.unknown"></span></div></div>
         <div class="runtime-card"><b>SOTER</b><div class="runtime-state"><i class="dot" id="dot-soter"></i><span id="st-soter" data-i18n="status.unknown"></span></div></div>
-        <div class="runtime-card"><b>Zygisk</b><div class="runtime-state"><i class="dot" id="dot-zygisk"></i><span id="st-zygisk" data-i18n="status.unknown"></span></div></div>
       </div>
     </div>
   </section>
@@ -746,7 +733,6 @@
         <button type="button" data-open-settings="remote" aria-pressed="true" aria-controls="settings-remote" data-i18n="settings.connection"></button>
         <button type="button" data-open-settings="keys" aria-pressed="false" aria-controls="settings-keys" data-i18n="tab.keys"></button>
         <button type="button" data-open-settings="patch" aria-pressed="false" aria-controls="settings-patch" data-i18n="tab.patch"></button>
-        <button type="button" data-open-settings="pif" aria-pressed="false" aria-controls="settings-pif" data-i18n="tab.pif"></button>
       </div>
 
       <div id="settings-remote" data-settings-pane>
@@ -886,46 +872,6 @@
         </div>
       </div>
 
-      <div id="settings-pif" data-settings-pane hidden>
-        <div id="zygisk-off-overlay" aria-hidden="true"><span data-i18n="zygisk.off.overlay"></span></div>
-        <div class="card" id="zygisk-card">
-          <h2 data-i18n="zygisk.title"></h2>
-          <div class="kv"><span data-i18n="zygisk.state"></span><span id="zygisk-state">-</span></div>
-          <div class="kv"><span data-i18n="zygisk.loader"></span><span id="zygisk-loader">-</span></div>
-          <p class="hint" data-i18n="zygisk.loader.hint"></p>
-          <div class="row"><div class="name"><b id="zygisk-sync-label" data-i18n="zygisk.sync"></b><small data-i18n="zygisk.sync.hint"></small></div>
-            <button type="button" class="sw" id="zygisk-sync" role="switch" aria-labelledby="zygisk-sync-label" aria-checked="true"></button></div>
-          <div class="row"><div class="name"><b id="zygisk-roots-label" data-i18n="zygisk.roots"></b><small data-i18n="zygisk.roots.hint"></small></div>
-            <button type="button" class="sw" id="zygisk-roots" role="switch" aria-labelledby="zygisk-roots-label" aria-checked="true"></button></div>
-          <p class="hint" id="zygisk-hint" data-i18n="zygisk.off.hint" hidden></p>
-        </div>
-        <div class="card">
-          <h2 data-i18n="pif.title"></h2>
-          <div class="row"><div class="name"><b id="pif-enable-label" data-i18n="pif.enable"></b><small data-i18n="pif.zygisk"></small></div>
-            <button type="button" class="sw" id="pif-enable" data-key="pif_enable" role="switch" aria-labelledby="pif-enable-label" aria-checked="false" disabled></button></div>
-          <fieldset class="tool-fieldset" id="pif-options" hidden>
-            <div id="pif-flags"></div>
-            <div class="row"><div class="name"><b id="pif-day01-label" data-i18n="pif.day01"></b><small data-i18n="pif.day01.hint"></small></div>
-              <button type="button" class="sw" id="pif-day01" role="switch" aria-labelledby="pif-day01-label" aria-checked="false"></button></div>
-            <div class="row"><div class="name"><b id="pif-device-label" data-i18n="pif.device"></b><small data-i18n="pif.device.hint"></small></div>
-              <button class="lang-pick choice-trigger" type="button" id="pif-device-trigger" data-choice="pif-device" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-choice" aria-labelledby="pif-device-label pif-device-value" disabled><span id="pif-device-value"></span></button>
-              <select id="pif-device" data-empty="pif.none" hidden></select></div>
-            <div class="pif-device-actions"><button type="button" class="btn sm" id="pif-refresh" data-i18n="pif.refresh"></button></div>
-          </fieldset>
-          <div class="acts">
-            <button type="button" class="btn" id="pif-cancel" data-i18n="pif.cancel" disabled></button>
-            <button type="button" class="btn primary" id="pif-apply" data-i18n="pif.apply" disabled></button>
-          </div>
-        </div>
-        <div class="card">
-          <h2 data-i18n="pif.current"></h2>
-          <div class="kv"><span data-i18n="pif.state"></span><span id="pif-state">-</span></div>
-          <div class="kv"><span data-i18n="pif.model"></span><span id="pif-model">-</span></div>
-          <div class="kv"><span data-i18n="pif.fingerprint"></span><span id="pif-fp">-</span></div>
-          <div class="kv"><span data-i18n="pif.patch"></span><span id="pif-patch">-</span></div>
-          <div class="acts" id="pif-state-actions" hidden><button type="button" class="btn sm" id="pif-state-retry" data-i18n="pif.retry"></button></div>
-        </div>
-      </div>
     </div>
   </section>
   </div>
@@ -1106,40 +1052,11 @@ var LANG = "zh-CN";
   });
 })();
 
-/* PIF 与本地 RKP 签发。其它语言没写就回落到 zh-CN（t() 的既有行为）。 */
+/* 本地 RKP 签发。其它语言没写就回落到 zh-CN（t() 的既有行为）。 */
 (function(){
   var extra = {
     "zh-CN": {
-      "tab.pif": "Zygisk",
-      "zygisk.title": "Zygisk",
-      "zygisk.state": "运行状态",
-      "zygisk.loader": "加载方式",
-      "zygisk.loader.hint": "Zygisk Next 自己的链接器与内存映射设置，我们只读不改；anonymous 时模块 so 不会在进程的 maps 里露出路径",
-      "zygisk.sync": "补丁动态同步",
-      "zygisk.sync.hint": "app 进程起来时把 Build 里的补丁级别对齐当前系统属性。zygote 会缓存开机值，关了就会出现「证书是新值、app 还是旧值」，检测器判篡改",
-      "zygisk.off": "Zygisk 未运行",
-      "zygisk.off.hint": "这一页要 Zygisk 在运行才生效（Zygisk Next、内置 Zygisk 等实现都算）；未运行时下面的 PIF 设置不可用，也不会往任何进程里注入",
-      "zygisk.roots": "受信根证书数组",
-      "zygisk.roots.hint": "GMS、Play 商店和测试包读 vendor_required_attestation_certificates 时，把我们当前发出的证书链接上去",
-      "zygisk.rootsOn": "受信根证书数组已开启",
-      "zygisk.rootsOff": "受信根证书数组已关闭",
-      "zygisk.syncOn": "补丁动态同步已开启",
-      "zygisk.syncOff": "补丁动态同步已关闭",
-      "pif.title": "内置 PIF（Play Integrity Fix）",
-      "pif.enable": "启用 PIF", "pif.current": "当前配置",
-      "pif.state": "当前状态", "pif.model": "机型", "pif.fingerprint": "指纹",
-      "pif.device": "目标机型", "pif.device.hint": "从我们服务器维护的设备表里选一台 Pixel",
-      "f.pif_build": "伪装 Build 字段", "f.pif_build.hint": "在 GMS 进程内替换 android.os.Build 的机型/品牌等字段",
-      "f.pif_props": "伪装系统属性", "f.pif_props.hint": "在 GMS 进程内替换 ro.build.* / ro.product.* 的读取结果",
-      "f.pif_vending": "伪装 Play 商店 Build", "f.pif_vending.hint": "同时也对 com.android.vending 进程生效",
-      "pif.patch": "补丁级别", "pif.refreshed": "刷新完成",
-      "pif.refresh": "刷新列表", "pif.apply": "应用", "pif.cancel": "取消更改", "pif.retry": "重试",
-      "pif.stateFail": "读取当前配置失败",
-      "pif.day01": "补丁日期取当月 1 号", "pif.day01.hint": "只影响 GMS 与 Play 商店进程内读到的补丁日期；关闭则按 profile 原值（如 2026-11-05）", "pif.zygisk": "需另行启用 Zygisk（Zygisk Next、内置 Zygisk 等实现都行）。首次使用 PIF 时，若刚启用 Zygisk 或安装、更新模块，需重启手机一次。应用后，系统会按需重新拉起 GMS 和 Play 商店的相关进程。",
-      "pif.enabled": "已启用", "pif.disabled": "未启用", "pif.none": "未选择机型",
-      "pif.applied": "PIF 已应用：{model}", "pif.disabledToast": "PIF 已关闭",
-      "pif.noDevice": "先选择目标机型", "pif.fetchFail": "读取 PIF 设备表失败：{msg}",
-      "pif.abi": "当前 ABI 没有 PIF 载荷（仅支持 arm64-v8a / x86_64）",
+      "rkp.unsupportedAbi": "当前 ABI 无法定位模块二进制",
       "rkp.title": "本机 RKP Keybox 签发",
       "rkp.hint": "签发结果先暂存在本机。选择导入后才会替换当前 Keybox。",
       "rkp.status": "前置条件", "rkp.protocol": "签发协议", "rkp.protocol.auto": "自动选择",
@@ -1159,36 +1076,7 @@ var LANG = "zh-CN";
       "rkp.busy": "正在签发…", "rkp.fail": "RKP 操作失败：{msg}"
     },
     "en": {
-      "tab.pif": "Zygisk",
-      "zygisk.title": "Zygisk",
-      "zygisk.state": "Status",
-      "zygisk.loader": "Loader",
-      "zygisk.loader.hint": "Zygisk Next's own linker and memory setting; we only read it. With anonymous the module .so leaves no path in a process's maps",
-      "zygisk.sync": "Live patch sync",
-      "zygisk.sync.hint": "Aligns the patch level inside Build with the current system property when an app process starts. Zygote caches the boot value, so turning this off makes certificates and what apps read drift apart",
-      "zygisk.off": "Zygisk is not running",
-      "zygisk.off.hint": "This page needs Zygisk running (Zygisk Next, built-in Zygisk and other implementations all count); until then the PIF settings below stay disabled and nothing is injected",
-      "zygisk.roots": "Trusted root array",
-      "zygisk.roots.hint": "Appends the certificate chain we currently issue when GMS, the Play Store or the test app reads vendor_required_attestation_certificates",
-      "zygisk.rootsOn": "Trusted root array enabled",
-      "zygisk.rootsOff": "Trusted root array disabled",
-      "zygisk.syncOn": "Live patch sync enabled",
-      "zygisk.syncOff": "Live patch sync disabled",
-      "pif.title": "Built-in PIF (Play Integrity Fix)",
-      "pif.enable": "Enable PIF", "pif.current": "Current configuration",
-      "pif.state": "State", "pif.model": "Model", "pif.fingerprint": "Fingerprint",
-      "pif.device": "Target device", "pif.device.hint": "Pick a Pixel from the catalog maintained on our server",
-      "f.pif_build": "Spoof Build fields", "f.pif_build.hint": "Replace android.os.Build fields in the GMS process",
-      "f.pif_props": "Spoof system properties", "f.pif_props.hint": "Replace ro.build.* / ro.product.* reads in the GMS process",
-      "f.pif_vending": "Spoof Play Store Build", "f.pif_vending.hint": "Also applies to the com.android.vending process",
-      "pif.patch": "Patch level", "pif.refreshed": "List refreshed",
-      "pif.refresh": "Refresh list", "pif.apply": "Apply", "pif.cancel": "Discard changes", "pif.retry": "Retry",
-      "pif.stateFail": "Unable to load the current configuration",
-      "pif.zygisk": "Requires Zygisk (Zygisk Next, built-in Zygisk and other implementations all work). Before first using PIF, reboot once if you just enabled Zygisk or installed or updated the module. After applying, Android restarts the affected Play services and Play Store processes as needed.",
-      "pif.enabled": "Enabled", "pif.disabled": "Disabled", "pif.none": "No device selected",
-      "pif.applied": "PIF applied: {model}", "pif.disabledToast": "PIF disabled",
-      "pif.noDevice": "Select a target device first", "pif.fetchFail": "Failed to load the PIF catalog: {msg}",
-      "pif.abi": "No PIF payload for this ABI (only arm64-v8a / x86_64)",
+      "rkp.unsupportedAbi": "Unsupported ABI for the module binary",
       "rkp.title": "Local RKP Keybox issuance",
       "rkp.hint": "Results are staged on the device. Importing a result replaces the current Keybox.",
       "rkp.status": "Prerequisites", "rkp.protocol": "Issuance protocol", "rkp.protocol.auto": "Automatic",
@@ -2200,22 +2088,14 @@ function wireTabs(){
   function queueSettingsRefresh(pane){
     cancelAnimationFrame(settingsRefreshFrame);
     settingsRefreshFrame = 0;
-    if (pane.id !== "settings-pif" && pane.id !== "settings-keys") return;
+    if (pane.id !== "settings-keys") return;
     // Let WebView paint the new pane before issuing any calls through its bridge.
     settingsRefreshFrame = requestAnimationFrame(function(){
       settingsRefreshFrame = requestAnimationFrame(function(){
         settingsRefreshFrame = 0;
         if (activeTab !== 2 || pane.hidden) return;
-        if (pane.id === "settings-pif"){
-          refreshPifState().catch(function(){});
-          // 只读本地缓存的设备表：打开页面不联网。想拉最新的就点「刷新列表」。
-          loadPifDevices().catch(function(e){
-            if (!pane.hidden && activeTab === 2) toast(t("pif.fetchFail", {msg: e.message}), true);
-          });
-        } else {
-          refreshRkpStatus().catch(function(){});
-          refreshRkpList().catch(function(){});
-        }
+        refreshRkpStatus().catch(function(){});
+        refreshRkpList().catch(function(){});
       });
     });
   }
@@ -3224,10 +3104,7 @@ async function refreshStatus(){
      活着就算运行中 —— 这也是模块内部判断死活的口径。 */
   var r = await exec("awk 'NR==1{print $1}' /data/adb/ommega/run/keymint-daemon.pid 2>/dev/null;"
     + " echo '---'; pidof keystore2 2>/dev/null;"
-    + " echo '---'; pidof adbrd 2>/dev/null;"
-    + " echo '---'; cat " + MOD + "/zygisk.conf 2>/dev/null;"
-    + " echo '---'; cat /data/adb/zygisksu/linker 2>/dev/null;"
-    + " echo '---'; cat /data/adb/zygisksu/memory_type 2>/dev/null");
+    + " echo '---'; pidof adbrd 2>/dev/null;");
   if (request !== statusRequest) return;
   var p = r.stdout.split("---");
   function first(s){ s = (s || "").trim(); return s ? s.split(/\s+/)[0] : ""; }
@@ -3241,89 +3118,9 @@ async function refreshStatus(){
     document.getElementById("dot-" + pair[0]).className = "dot " + (on ? "on" : "off");
     setT(document.getElementById("st-" + pair[0]), on ? "status.running" : "status.stopped");
   });
-  /* Zygisk 在不在跑由模块自己判断（Zygisk Next / 内置 Zygisk 等实现都认），
-     面板不再写死 `pidof zn-daemon`。 */
-  var zygiskState = null;
-  try { zygiskState = cliValue(await runCli(["--webui-zygisk-state"])); } catch (e){ zygiskState = null; }
-  if (request !== statusRequest) return;
-  zygiskRunning = !!(zygiskState && zygiskState.running);
-  var conf = p[3] || "";
-  zygiskSync = !/^\s*patch_sync\s*=\s*0\s*$/im.test(conf);
-  zygiskRoots = !/^\s*roots_array\s*=\s*0\s*$/im.test(conf);
-  var loader = (p[4] || "").trim() === "1" ? "builtin" : "system";
-  var memory = (p[5] || "").trim() === "1" ? "anonymous" : "default";
-  var loaderText = document.getElementById("zygisk-loader");
-  if (loaderText) loaderText.textContent = "linker " + loader + " · memory " + memory;
-  paintZygisk();
   paintSoter();
 }
 
-/* ---------------- Zygisk：运行状态 + 补丁动态同步 ----------------
-   zygisk 没在跑时，这一页的 PIF 设置一律不可用（CSU 里加 .zygisk-off 让它们模糊），
-   免得用户在一套不会生效的开关上折腾。同步开关默认开，只有 zygisk 在跑时才可改。 */
-var zygiskRunning = false;
-var zygiskSync = true;
-var zygiskRoots = true;
-var zygiskBusy = false;
-/* 上次看到的 zygisk 状态：打开面板先把开关摆对，真实值随后由 CLI 校正。 */
-var ZYGISK_CACHE_KEY = "ommega.zygisk.state";
-function readZygiskCache(){
-  try {
-    var raw = window.localStorage && localStorage.getItem(ZYGISK_CACHE_KEY);
-    if (!raw) return null;
-    var st = JSON.parse(raw);
-    return (st && typeof st.running === "boolean") ? st : null;
-  } catch (e){ return null; }
-}
-function writeZygiskCache(){
-  try {
-    if (window.localStorage) {
-      localStorage.setItem(ZYGISK_CACHE_KEY, JSON.stringify({
-        running: zygiskRunning, patch_sync: zygiskSync, roots_array: zygiskRoots
-      }));
-    }
-  } catch (e){}
-}
-function paintZygisk(){
-  var dot = document.getElementById("dot-zygisk");
-  if (dot) dot.className = "dot " + (zygiskRunning ? "on" : "off");
-  var overview = document.getElementById("st-zygisk");
-  if (overview) setT(overview, zygiskRunning ? "status.running" : "status.stopped");
-  var state = document.getElementById("zygisk-state");
-  if (state) setT(state, zygiskRunning ? "status.running" : "zygisk.off");
-  var pane = document.getElementById("settings-pif");
-  if (pane) pane.classList.toggle("zygisk-off", !zygiskRunning);
-  paintZygiskSwitch("zygisk-sync", zygiskSync);
-  paintZygiskSwitch("zygisk-roots", zygiskRoots);
-  writeZygiskCache();
-}
-function paintZygiskSwitch(id, on){
-  var sw = document.getElementById(id);
-  if (!sw) return;
-  sw.setAttribute("aria-checked", String(on));
-  sw.disabled = !zygiskRunning || zygiskBusy;
-}
-/* 两个开关共用一套点击逻辑：只有 zygisk 在跑时才可改，改完回读一遍真实值。 */
-function bindZygiskFlag(id, name, get, set, toastOn, toastOff){
-  var sw = document.getElementById(id);
-  if (!sw) return;
-  sw.onclick = function(){
-    if (!zygiskRunning || zygiskBusy) return;
-    var next = !get();
-    zygiskBusy = true;
-    paintZygisk();
-    runCli(["--webui-set-zygisk-flag", name, next ? "1" : "0"]).then(function(r){
-      var st = cliValue(r) || {};
-      set(st[name] !== false);
-      toast(t(get() ? toastOn : toastOff));
-    }).catch(function(e){
-      toast(t("toast.saveFail", {msg: e.message}), true);
-    }).then(function(){
-      zygiskBusy = false;
-      paintZygisk();
-    });
-  };
-}
 function paintSoter(){
   var cls, key;
   if (soterState === "local"){ cls = "dot on"; key = "soter.ok"; }
@@ -3552,7 +3349,7 @@ function bindSettingChoices(){
   });
 }
 
-/* ---------------------- 面板一次性命令（PIF / RKP） ---------------------- */
+/* ---------------------- 面板一次性命令（RKP） ---------------------- */
 var __moduleBin = null;
 function moduleBin(){
   if (__moduleBin) return __moduleBin;
@@ -3564,7 +3361,7 @@ function moduleBin(){
       else if (abi.indexOf("armeabi") === 0 || abi.indexOf("armv7") === 0) dir = "armeabi-v7a";
       else if (abi === "x86_64") dir = "x86_64";
       else if (abi === "x86" || abi === "i686" || abi === "i386") dir = "x86";
-      if (!dir) throw new Error(t("pif.abi"));
+      if (!dir) throw new Error(t("rkp.unsupportedAbi"));
       return MOD + "/libs/" + dir + "/ommega-inject";
     }).catch(function(error){
       __moduleBin = null;
@@ -3585,158 +3382,6 @@ function cliValue(r){
   var text = (r.stdout || "").trim();
   if (!text) return null;
   try { return JSON.parse(text); } catch (e){ return text; }
-}
-function pifSwitch(key){
-  return document.querySelector('.sw[data-key="' + key + '"]');
-}
-function pifSwitchOn(key){
-  var sw = pifSwitch(key);
-  return !!sw && sw.getAttribute("aria-checked") === "true";
-}
-var PIF_FIELDS = {pif_build: "spoof_build", pif_vending: "spoof_vending_build", pif_props: "spoof_props"};
-var pifState = null;
-/* 上次看到的 PIF 状态：只为打开面板时先把开关摆对，真实值随后由 CLI 校正。
-   不然每次进这页都会先显示“关”、再翻成“开”。 */
-var PIF_CACHE_KEY = "ommega.pif.state";
-function readPifCache(){
-  try {
-    var raw = window.localStorage && localStorage.getItem(PIF_CACHE_KEY);
-    if (!raw) return null;
-    var st = JSON.parse(raw);
-    return (st && typeof st.enabled === "boolean") ? st : null;
-  } catch (e){ return null; }
-}
-function writePifCache(st){
-  try {
-    if (window.localStorage) localStorage.setItem(PIF_CACHE_KEY, JSON.stringify(st));
-  } catch (e){}
-}
-var pifDraftDirty = false;
-var pifBusy = false;
-var pifStateRequest = 0;
-function syncPifControls(){
-  var ready = pifState !== null;
-  var enabled = pifSwitchOn("pif_enable");
-  var options = document.getElementById("pif-options");
-  options.hidden = !ready || !enabled;
-  options.disabled = pifBusy;
-  document.getElementById("pif-enable").disabled = !ready || pifBusy;
-  document.getElementById("pif-cancel").disabled = !pifDraftDirty || pifBusy;
-  document.getElementById("pif-apply").disabled = !ready || pifBusy ||
-    (enabled ? !document.getElementById("pif-device").value : !pifState.enabled);
-}
-function editPifDraft(){
-  pifDraftDirty = true;
-  syncPifControls();
-}
-function restorePifDraft(){
-  var on = pifState.enabled;
-  document.getElementById("pif-enable").setAttribute("aria-checked", String(on));
-  var sel = document.getElementById("pif-device");
-  if (on && pifState.product){
-    var option = Array.from(sel.options).find(function(opt){ return opt.value === pifState.product; });
-    if (!option){
-      option = el("option", null, pifState.model || pifState.product);
-      option.value = pifState.product;
-      option.dataset.saved = "1";
-      if (pifState.model && pifState.model !== pifState.product) option.dataset.detail = pifState.product;
-      sel.appendChild(option);
-    }
-    sel.value = pifState.product;
-  } else {
-    sel.selectedIndex = sel.options.length ? 0 : -1;
-  }
-  Object.keys(PIF_FIELDS).forEach(function(key){
-    /* 没启用时也把三个子开关摆成默认开：启用了就是这套默认值。day01 单独一个开关，默认关。 */
-    var enabled = on ? !!pifState[PIF_FIELDS[key]] : true;
-    pifSwitch(key).setAttribute("aria-checked", String(enabled));
-  });
-  var day01 = document.getElementById("pif-day01");
-  if (day01) day01.setAttribute("aria-checked", String(!!pifState.patch_day01));
-  pifDraftDirty = false;
-  paintSettingChoice(sel);
-  syncPifControls();
-}
-function paintPifState(st, restoreDraft){
-  if (!st || typeof st.enabled !== "boolean") throw new Error(t("pif.stateFail"));
-  pifState = st;
-  writePifCache(st);
-  var on = st.enabled;
-  setT(document.getElementById("pif-state"), on ? "pif.enabled" : "pif.disabled");
-  document.getElementById("pif-model").textContent = on ? (st.model || "-") : "-";
-  document.getElementById("pif-fp").textContent = on ? (st.fingerprint || "-") : "-";
-  document.getElementById("pif-patch").textContent = on ? (st.security_patch || "-") : "-";
-  document.getElementById("pif-state-actions").hidden = true;
-  if (restoreDraft || !pifDraftDirty) restorePifDraft();
-  else syncPifControls();
-}
-function refreshPifState(){
-  if (pifBusy) return Promise.resolve();
-  var request = ++pifStateRequest;
-  return runCli(["--webui-get-pif-fingerprint-state"]).then(function(r){
-    if (request === pifStateRequest) paintPifState(cliValue(r));
-  }).catch(function(error){
-    if (request === pifStateRequest){
-      if (!pifState) setT(document.getElementById("pif-state"), "pif.stateFail");
-      document.getElementById("pif-state-actions").hidden = false;
-    }
-    throw error;
-  });
-}
-var pifDevicesReady = false;
-var pifDevicesPending = null;
-function loadPifDevices(refresh){
-  if (pifDevicesPending) return pifDevicesPending;
-  if (pifDevicesReady && !refresh) return Promise.resolve();
-  pifDevicesPending = runCli([refresh ? "--webui-refresh-pif-devices" : "--webui-list-pif-devices"]).then(function(r){
-    var list = cliValue(r);
-    var sel = document.getElementById("pif-device");
-    var keep = sel.value;
-    var options = document.createDocumentFragment();
-    (list || []).forEach(function(dev){
-      var opt = document.createElement("option");
-      opt.value = dev.product;
-      opt.textContent = dev.model || dev.product;
-      if (dev.model && dev.model !== dev.product) opt.dataset.detail = dev.product;
-      options.appendChild(opt);
-    });
-    var applied = sel.selectedOptions[0];
-    var keepPresent = Array.from(options.children).some(function(opt){ return opt.value === keep; });
-    // 只在没刷新时保留旧选择；刷新过说明名单是新的，下线的机型不能再留着
-    if (!refresh && applied && applied.dataset.saved && !keepPresent){
-      options.appendChild(applied.cloneNode(true));
-    }
-    sel.replaceChildren(options);
-    var fallback = (pifState && pifState.product) || (sel.options[0] && sel.options[0].value) || "";
-    var finalKeep = Array.from(sel.options).some(function(opt){ return opt.value === keep; }) ? keep : fallback;
-    if (finalKeep) sel.value = finalKeep;
-    paintSettingChoice(sel);
-    syncPifControls();
-    pifDevicesReady = true;
-  }).finally(function(){
-    pifDevicesPending = null;
-  });
-  return pifDevicesPending;
-}
-function applyPif(){
-  var product = document.getElementById("pif-device").value;
-  if (!product) { toast(t("pif.noDevice"), true); return Promise.resolve(); }
-  var args = ["--webui-apply-pif-fingerprint", product,
-    pifSwitchOn("pif_build") ? "1" : "0",
-    pifSwitchOn("pif_props") ? "1" : "0",
-    pifSwitchOn("pif_vending") ? "1" : "0",
-    document.getElementById("pif-day01").getAttribute("aria-checked") === "true" ? "1" : "0"];
-  return runCli(args).then(function(r){
-    var st = cliValue(r);
-    paintPifState(st, true);
-    toast(t("pif.applied", {model: (st && (st.model || product)) || product}));
-  });
-}
-function disablePif(){
-  return runCli(["--webui-disable-pif-fingerprint"]).then(function(r){
-    paintPifState(cliValue(r), true);
-    toast(t("pif.disabledToast"));
-  });
 }
 function paintRkpStatus(st){
   var elx = document.getElementById("rkp-status");
@@ -3826,34 +3471,14 @@ function issueRkp(){
   if (!confirm(t("rkp.issueConfirm"))) return Promise.resolve();
   var proto = document.querySelector('#rkp-proto input:checked').value;
   var args = ["--webui-rkp-issue", "--confirm-issuance", proto];
-  if (pifSwitchOn("rkp_fp")) args.push("--include-fingerprint");
+  var rkpFp = document.getElementById("rkp-fp");
+  if (rkpFp && rkpFp.getAttribute("aria-checked") === "true") args.push("--include-fingerprint");
   return runCli(args).then(function(r){
     cliValue(r);
     toast(t("rkp.issued"));
     refreshRkpStatus().catch(function(){});
     return refreshRkpList().catch(function(){});
   });
-}
-function buildPifSwitch(key, on){
-  var row = el("div", "row");
-  var name = el("div", "name");
-  var label = setT(el("b"), "f." + key);
-  label.id = "label-" + key;
-  name.appendChild(label);
-  name.appendChild(setT(el("small"), "f." + key + ".hint"));
-  row.appendChild(name);
-  var sw = el("button", "sw");
-  sw.type = "button";
-  sw.dataset.key = key;
-  sw.setAttribute("role", "switch");
-  sw.setAttribute("aria-labelledby", label.id);
-  sw.setAttribute("aria-checked", on ? "true" : "false");
-  sw.onclick = function(){
-    sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
-    editPifDraft();
-  };
-  row.appendChild(sw);
-  return row;
 }
 var serverStatusRequest = 0;
 async function fetchStatus(sourceRequest){
@@ -4503,7 +4128,7 @@ function propsToPatchFields(){
   patchValues = next;
   refreshPatchSummary();
 }
-/* 两个事件通常一起到达，合并同一轮读取；不影响应用名单和 PIF 各自的草稿。 */
+/* 两个事件通常一起到达，合并同一轮读取。 */
 var refreshPending = false;
 async function refreshFromDisk(){
   if (!savedConfig || settingsBusy || refreshPending) return;
@@ -4693,43 +4318,8 @@ if (typeof window !== "undefined" && window && typeof window.addEventListener ==
         });
       });
     };
-    /* PIF 页 */
+    /* RKP 签发控件 */
     (function(){
-      var flags = document.getElementById("pif-flags");
-      Object.keys(PIF_FIELDS).forEach(function(key){ flags.appendChild(buildPifSwitch(key, true)); });
-      document.getElementById("pif-enable").onclick = function(){
-        this.setAttribute("aria-checked", String(!pifSwitchOn("pif_enable")));
-        editPifDraft();
-      };
-      bindZygiskFlag("zygisk-sync", "patch_sync",
-        function(){ return zygiskSync; },
-        function(v){ zygiskSync = v; },
-        "zygisk.syncOn", "zygisk.syncOff");
-      bindZygiskFlag("zygisk-roots", "roots_array",
-        function(){ return zygiskRoots; },
-        function(v){ zygiskRoots = v; },
-        "zygisk.rootsOn", "zygisk.rootsOff");
-      document.getElementById("pif-day01").onclick = function(){
-        this.setAttribute("aria-checked", this.getAttribute("aria-checked") === "true" ? "false" : "true");
-        editPifDraft();
-      };
-      document.getElementById("pif-device").addEventListener("change", editPifDraft);
-      document.getElementById("pif-cancel").onclick = restorePifDraft;
-      document.getElementById("pif-state-retry").onclick = function(){
-        runBusy("pif-state-retry", t("kb.auto.working"), refreshPifState);
-      };
-      document.getElementById("pif-refresh").onclick = function(){
-        runBusy("pif-refresh", t("kb.auto.working"), function(){
-          return loadPifDevices(true).then(refreshPifState);
-        }).then(function(){ toast(t("pif.refreshed")); });
-      };
-      document.getElementById("pif-apply").onclick = function(){
-        pifBusy = true;
-        pifStateRequest++;
-        syncPifControls();
-        runBusy("pif-apply", t("kb.auto.working"), pifSwitchOn("pif_enable") ? applyPif : disablePif)
-          .then(function(){ pifBusy = false; syncPifControls(); });
-      };
       document.getElementById("rkp-check").onclick = function(){
         runBusy("rkp-check", t("kb.auto.working"), refreshRkpStatus);
       };
@@ -4782,16 +4372,6 @@ if (typeof window !== "undefined" && window && typeof window.addEventListener ==
     refreshAttk().catch(function(){});
     /* 应用列表（几百个包 + 图标）延后一拍再拉：首屏先出，列表随后补上。 */
     setTimeout(function(){ if (appListState === "idle") loadApps(); }, 300);
-    /* PIF / Zygisk 开关先用上次的状态摆好，再等 CLI 校正。 */
-    var cachedPif = readPifCache();
-    if (cachedPif) paintPifState(cachedPif, false);
-    var cachedZygisk = readZygiskCache();
-    if (cachedZygisk){
-      zygiskRunning = cachedZygisk.running;
-      zygiskSync = cachedZygisk.patch_sync;
-      zygiskRoots = cachedZygisk.roots_array;
-      paintZygisk();
-    }
   } catch (e){
     var boot = document.getElementById("boot");
     boot.className = "boot-fail";

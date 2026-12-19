@@ -56,7 +56,6 @@ pub mod keys;
 mod operation;
 pub mod rkp;
 mod secret;
-mod served_chain;
 
 use keys::KeyImport;
 use operation::{OpHandle, Operation};

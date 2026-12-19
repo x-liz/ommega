@@ -51,22 +51,12 @@ pub const CONFIG_TOML: &str = "/data/misc/keystore/ommega/config.toml";
 pub const PATCH_STATE: &str = "/data/misc/keystore/ommega/patch.state";
 /// 面板「伪装参数」，一行一项 `键: 值`。
 pub const PROPS_CONF: &str = "/data/adb/ommega/conf/props.conf";
-/// 内置 PIF 的 profile（面板写、app 与 TA 读）。
-pub const PIF_PROFILE: &str = "/data/misc/keystore/ommega/data/pif_fingerprint.json";
 /// daemon 用 system 子进程解析出的 IMEI/IMEI2/MEID。
 ///
 /// 单独落在 `data/`（0600 keystore）而不是 `config.toml`：这是设备标识，
 /// 不能跟面板可编辑、会被整体回写的配置混在一起。IMEI 一次写入长期不变，
 /// 文件跨开重复用；里面的 `boot_id` 只供日志对照，不参与是否作废。
 pub const TELEPHONY_IDS: &str = "/data/misc/keystore/ommega/data/telephony_ids";
-/// PIF 设备表缓存（面板打开时先读它，避免等 GitHub）。
-pub const PIF_CATALOG_CACHE: &str = "/data/misc/keystore/ommega/data/pif_catalog_cache.json";
-
-/// keystore 状态目录下的一个文件。
-pub fn data_path(name: &str) -> String {
-    format!("{DATA_ROOT}/{name}")
-}
-
 /// 独立 HAL 发现抽象会合点已经被进程内那份占着时的退出码。
 /// 这不代表出错：说明这台机器上已经有我们在服务，守护看到它就别再拉 HAL 了。
 pub const EXIT_RENDEZVOUS_HELD: i32 = 3;

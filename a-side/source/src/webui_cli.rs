@@ -7,27 +7,12 @@
 
 use anyhow::{bail, Result};
 
-use crate::{local_rkp, local_rkp_artifacts, pif_spoof, zygisk};
+use crate::{local_rkp, local_rkp_artifacts};
 
 pub fn try_run() -> Option<i32> {
     let mut args = std::env::args().skip(1);
     let command = args.next()?;
     let result = match command.as_str() {
-        "--webui-get-pif-fingerprint-state" => {
-            no_args(&mut args).and_then(|()| pif_spoof::fingerprint_state())
-        }
-        "--webui-list-pif-devices" => {
-            no_args(&mut args).and_then(|()| pif_spoof::list_devices(false))
-        }
-        "--webui-refresh-pif-devices" => {
-            no_args(&mut args).and_then(|()| pif_spoof::list_devices(true))
-        }
-        "--webui-apply-pif-fingerprint" => apply_pif(&mut args),
-        "--webui-disable-pif-fingerprint" => {
-            no_args(&mut args).and_then(|()| pif_spoof::disable_fingerprint())
-        }
-        "--webui-zygisk-state" => no_args(&mut args).and_then(|()| zygisk::state_json()),
-        "--webui-set-zygisk-flag" => set_zygisk_flag(&mut args),
         "--webui-rkp-status" => no_args(&mut args).and_then(|()| local_rkp::status()),
         "--webui-rkp-issue" => issue_rkp(&mut args),
         "--webui-rkp-list" => no_args(&mut args).and_then(|()| local_rkp_artifacts::list_json()),
@@ -63,64 +48,6 @@ fn no_args(args: &mut impl Iterator<Item = String>) -> Result<()> {
         bail!("this command does not accept arguments");
     }
     Ok(())
-}
-
-fn set_zygisk_flag(args: &mut impl Iterator<Item = String>) -> Result<String> {
-    require_root()?;
-    let name = args
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("usage: --webui-set-zygisk-flag <name> <0|1>"))?;
-    let value = args
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("usage: --webui-set-zygisk-flag <name> <0|1>"))?;
-    if !is_bool_flag(&value) {
-        bail!("zygisk flag value must be 0 or 1");
-    }
-    if args.next().is_some() {
-        bail!("--webui-set-zygisk-flag takes exactly two arguments");
-    }
-    zygisk::set_flag(&name, value == "1")
-}
-
-fn apply_pif(args: &mut impl Iterator<Item = String>) -> Result<String> {
-    require_root()?;
-    let product = args.next().ok_or_else(|| {
-        anyhow::anyhow!("usage: --webui-apply-pif-fingerprint <product> [build props vending]")
-    })?;
-    let flags: Vec<String> = args.collect();
-    let (spoof_build, spoof_props, spoof_vending_build, patch_day01) = match flags.as_slice() {
-        [] => (true, true, true, false),
-        [build, props] if is_bool_flag(build) && is_bool_flag(props) => {
-            (build == "1", props == "1", true, false)
-        }
-        [build, props, vending]
-            if is_bool_flag(build) && is_bool_flag(props) && is_bool_flag(vending) =>
-        {
-            (build == "1", props == "1", vending == "1", false)
-        }
-        [build, props, vending, day01]
-            if is_bool_flag(build)
-                && is_bool_flag(props)
-                && is_bool_flag(vending)
-                && is_bool_flag(day01) =>
-        {
-            (build == "1", props == "1", vending == "1", day01 == "1")
-        }
-        _ => bail!(
-            "--webui-apply-pif-fingerprint accepts a product, optional spoofBuild spoofProps spoofVendingBuild flags, and an optional patchDay01 flag (0 or 1)"
-        ),
-    };
-    pif_spoof::apply_fingerprint(
-        &product,
-        spoof_build,
-        spoof_props,
-        spoof_vending_build,
-        patch_day01,
-    )
-}
-
-fn is_bool_flag(value: &str) -> bool {
-    matches!(value, "0" | "1")
 }
 
 fn issue_rkp(args: &mut impl Iterator<Item = String>) -> Result<String> {

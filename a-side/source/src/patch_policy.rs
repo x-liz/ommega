@@ -7,11 +7,9 @@
 //!
 //! 现在只有这里解析，顺序固定：
 //!
-//! 1. **PIF**：内置补丁伪装开着（profile 里 `spoof_props` 没关）时，三个补丁
-//!    全用它的 `security_patch`。
-//! 2. **面板伪装参数**（`props.conf`）：逐项独立，缺的往下落。
-//! 3. **config.toml 的显式值**（`boot_patchlevel` 等，`auto`/`latest` 不算）。
-//! 4. **设备真值**：boot 走 AVB → vendor → 编译日期；os/vendor 走 build.prop。
+//! 1. **面板伪装参数**（`props.conf`）：逐项独立，缺的往下落。
+//! 2. **config.toml 的显式值**（`boot_patchlevel` 等，`auto`/`latest` 不算）。
+//! 3. **设备真值**：boot 走 AVB → vendor → 编译日期；os/vendor 走 build.prop。
 //!
 //! 结果写进 `patch.state`（三行 + `source`），属性写入、远程上报、本地出证
 //! 都只消费这一份，不再各自去读属性或重新推导。
@@ -50,7 +48,6 @@ pub struct PatchLevels {
 pub enum PatchSource {
     #[default]
     None,
-    Pif,
     Authored,
     Config,
     Truth,
@@ -60,7 +57,6 @@ impl PatchSource {
     pub fn as_str(self) -> &'static str {
         match self {
             PatchSource::None => "none",
-            PatchSource::Pif => "pif",
             PatchSource::Authored => "props.conf",
             PatchSource::Config => "config.toml",
             PatchSource::Truth => "device",
@@ -74,7 +70,6 @@ impl PatchSource {
             PatchSource::Truth => 1,
             PatchSource::Config => 2,
             PatchSource::Authored => 3,
-            PatchSource::Pif => 4,
         }
     }
 }
@@ -82,8 +77,6 @@ impl PatchSource {
 /// 解析所需的全部候选值。采集（IO）和决策（纯函数）分开，方便单测。
 #[derive(Debug, Default, Clone)]
 pub struct Candidates {
-    /// PIF profile 里的 `security_patch`（已校验过属性伪装开关）。
-    pub pif: Option<String>,
     pub authored_os: Option<String>,
     pub authored_vendor: Option<String>,
     pub authored_boot: Option<String>,
@@ -95,21 +88,11 @@ pub struct Candidates {
     pub truth_boot: Option<String>,
 }
 
-/// 纯函数：按 PIF → 伪装 → config → 真值 逐项回落。
+/// 纯函数：按 伪装 → config → 真值 逐项回落。
 ///
 /// 三处各自独立回落，但 `source` 取实际用到的最高一档，日志里一眼能看出
 /// "这次是谁说了算"。
 pub fn resolve(c: &Candidates) -> (PatchLevels, PatchSource) {
-    if let Some(pif) = c.pif.as_deref().and_then(clean) {
-        // PIF 一档管三个补丁：证书、属性、上报必须同一套日期。
-        // 日一律抹成 01（见 `normalize_*`），和下面几档口径一致。
-        let levels = PatchLevels {
-            os: normalize_os(&pif),
-            vendor: normalize_day(&pif),
-            boot: normalize_day(&pif),
-        };
-        return (levels, PatchSource::Pif);
-    }
     let pick = |authored: &Option<String>, declared: &Option<String>, truth: &Option<String>| {
         if let Some((value, source)) = authored
             .as_deref()
@@ -247,13 +230,6 @@ pub fn collect() -> Candidates {
         })
         .or_else(vbmeta::bootimage_date_patchlevel);
     Candidates {
-        // zygisk 没跑就没有进程内注入，PIF 只是面板上一份配置，不能算补丁来源：
-        // 否则会出现「证书/属性用着 PIF 的日期，但 PIF 实际上根本没生效」。
-        pif: if crate::zygisk::running() {
-            pif_patchlevel()
-        } else {
-            None
-        },
         authored_os: flat_conf::value(&props, OS_PROP),
         authored_vendor: flat_conf::value(&props, VENDOR_PROP),
         authored_boot: BOOT_PROPS
@@ -274,13 +250,6 @@ fn explicit(value: &str) -> Option<String> {
     (!value.is_empty() && !matches!(value, "auto" | "latest")).then(|| value.to_string())
 }
 
-/// PIF 当前生效的补丁日期：属性伪装关掉时不算（那时属性还是真值，证书也不能改）。
-pub fn pif_patchlevel() -> Option<String> {
-    crate::pif_profile::load()
-        .ok()
-        .flatten()
-        .and_then(|loaded| loaded.patch_date())
-}
 /// 把最终值落进 `patch.state`。三行 + 来源，消费方只读这里。
 pub fn write_state(levels: &PatchLevels, source: PatchSource) -> std::io::Result<bool> {
     let mut body = String::new();
@@ -375,28 +344,23 @@ fn property(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn c(pif: Option<&str>) -> Candidates {
-        Candidates {
-            pif: pif.map(str::to_string),
-            ..Candidates::default()
-        }
-    }
-
     #[test]
-    fn pif_beats_everything_and_fills_all_three() {
-        let mut candidates = c(Some("2026-09-01"));
+    fn authored_beats_config_and_truth() {
+        let mut candidates = Candidates::default();
+        candidates.authored_os = Some("2026-09-01".into());
         candidates.authored_boot = Some("2026-08-01".into());
+        candidates.declared_os = Some("2026-07-01".into());
         candidates.truth_boot = Some("2026-08-01".into());
         let (levels, source) = resolve(&candidates);
-        assert_eq!(source, PatchSource::Pif);
+        assert_eq!(source, PatchSource::Authored);
         assert_eq!(levels.os.as_deref(), Some("2026-09-01"));
-        assert_eq!(levels.vendor.as_deref(), Some("2026-09-01"));
-        assert_eq!(levels.boot.as_deref(), Some("2026-09-01"));
+        assert_eq!(levels.vendor, None);
+        assert_eq!(levels.boot.as_deref(), Some("2026-08-01"));
     }
 
     #[test]
     fn authored_beats_config_and_truth_per_item() {
-        let mut candidates = c(None);
+        let mut candidates = Candidates::default();
         candidates.authored_boot = Some("2026-07-01".into());
         candidates.declared_boot = Some("2026-06-01".into());
         candidates.truth_boot = Some("2026-05-01".into());
@@ -412,7 +376,7 @@ mod tests {
 
     #[test]
     fn patch_days_are_normalized_to_first() {
-        let mut candidates = c(None);
+        let mut candidates = Candidates::default();
         candidates.authored_boot = Some("2026-09-15".into());
         candidates.truth_vendor = Some("2026-08-07".into());
         candidates.truth_os = Some("2026-07-23".into());
@@ -424,7 +388,7 @@ mod tests {
 
     #[test]
     fn dirty_values_fall_through_instead_of_being_written() {
-        let mut candidates = c(None);
+        let mut candidates = Candidates::default();
         candidates.authored_boot = Some("2026-07-01  # 手改".into());
         candidates.truth_boot = Some("2026-05-01".into());
         let (levels, _) = resolve(&candidates);
@@ -432,8 +396,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_pif_profile_does_not_override() {
-        let mut candidates = c(Some(""));
+    fn empty_authored_value_does_not_override() {
+        let mut candidates = Candidates::default();
+        candidates.authored_boot = Some(String::new());
         candidates.truth_boot = Some("2026-05-01".into());
         let (levels, source) = resolve(&candidates);
         assert_eq!(levels.boot.as_deref(), Some("2026-05-01"));
@@ -447,9 +412,9 @@ mod tests {
             vendor: Some("2026-09-01".into()),
             boot: Some("2026-09-01".into()),
         };
-        assert!(write_state(&levels, PatchSource::Pif).unwrap());
+        assert!(write_state(&levels, PatchSource::Authored).unwrap());
         let read = read_state().unwrap();
         assert_eq!(read, levels);
-        assert_eq!(state_source().as_deref(), Some("pif"));
+        assert_eq!(state_source().as_deref(), Some("props.conf"));
     }
 }

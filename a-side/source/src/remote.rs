@@ -1043,7 +1043,7 @@ impl RemoteRelay {
                         * 10000
                 }
             };
-            let patch_levels = crate::pif_state::snapshot().patch_levels;
+            let patch_levels = crate::patch_state::snapshot().patch_levels;
             (os_version, patch_levels)
         };
         if os_version > 0 {
@@ -1073,11 +1073,9 @@ impl RemoteRelay {
                 Value::from(i64::from(record_version)),
             );
         }
-        // Patch levels come from the low-frequency cache: the PIF profile's
-        // date when PIF is enabled, otherwise the config-derived device values.
-        // Both are read straight from the in-memory snapshot installed under
-        // the config write lock (see above), so this path performs no file or
-        // property I/O.
+        // Patch levels come from the low-frequency cache backed by patch.state.
+        // The snapshot is installed under the config write lock, so this path
+        // performs no file or property I/O.
         if let Some(patch) = patch_levels.os {
             ctx.insert("os_patch_level".to_string(), Value::from(patch));
         }
@@ -1236,33 +1234,11 @@ fn patch_property(env: &str, prop: &str) -> Option<String> {
         .or_else(|| crate::plat::resetprop::read_string_property(prop))
 }
 
-/// PIF's single `YYYY-MM-DD` date expanded to the three numeric patch levels.
-///
-/// The PIF profile carries one date, but attestation has three levels:
-/// `os_patch_level` is YYYYMM (tag 706), while `vendor_patch_level` (718) and
-/// `boot_patch_level` (719) are YYYYMMDD. All three must describe the same
-/// patch date, so one date yields `(YYYYMM, YYYYMMDD, YYYYMMDD)`.
-///
-/// This is the single expansion used by both the remote relay (`remote`) and
-/// the local TA (`keymaster::keymint_device`), so a device that mints one
-/// certificate locally and another through the relay reports identical dates.
-pub(crate) fn pif_patch_levels(patch: &str) -> Option<(u32, u32, u32)> {
-    Some((
-        patch_level_to_yyyymm(patch)?,
-        patch_level_to_yyyymmdd(patch)?,
-        patch_level_to_yyyymmdd(patch)?,
-    ))
-}
-
-/// Read the normal (non-PIF) three patch levels from `cfg`, using the same
-/// sources and precedence the remote attestation context used to read on every
-/// request.
+/// Read the three effective patch levels from `cfg`.
 ///
 /// Callers pass the config snapshot they are working from rather than letting
-/// this read the live config.  The PIF cache builds this once per config
-/// publish (under the config write lock) and stores the result in the snapshot,
-/// so the request path reads those numbers from memory instead of hitting
-/// properties here.
+/// this read the live config. The patch cache builds this once per config
+/// publish and stores the result in memory.
 pub(crate) fn current_patch_levels_for_config(
     cfg: &config::Config,
 ) -> (Option<u32>, Option<u32>, Option<u32>) {
