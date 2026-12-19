@@ -117,14 +117,17 @@ pub fn resolve(c: &Candidates) -> (PatchLevels, PatchSource) {
     let (os, os_source) = pick(&c.authored_os, &c.declared_os, &c.truth_os);
     let (vendor, vendor_source) = pick(&c.authored_vendor, &c.declared_vendor, &c.truth_vendor);
     let (boot, boot_source) = pick(&c.authored_boot, &c.declared_boot, &c.truth_boot);
+
     // 统一形状：os 只到月（tag 706 本来就是 YYYYMM），vendor/boot 的日固定 01。
     let os = os.and_then(|value| normalize_os(&value));
     let vendor = vendor.and_then(|value| normalize_day(&value));
     let boot = boot.and_then(|value| normalize_day(&value));
+
     let source = [os_source, vendor_source, boot_source]
         .into_iter()
         .max_by_key(|s| s.rank())
         .unwrap_or(PatchSource::None);
+
     (PatchLevels { os, vendor, boot }, source)
 }
 
@@ -136,17 +139,21 @@ fn clean(value: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
+
     let digits = text.bytes().filter(|b| b.is_ascii_digit()).count();
     let dashes = text.bytes().filter(|b| *b == b'-').count();
+
     if digits + dashes != text.len() || digits == 0 {
         return None;
     }
+
     let shaped = match text.len() {
         10 => text.as_bytes().get(4) == Some(&b'-') && text.as_bytes().get(7) == Some(&b'-'),
         8 => dashes == 0,
         7 => text.as_bytes().get(4) == Some(&b'-'),
         _ => false,
     };
+
     shaped.then(|| text.to_string())
 }
 
@@ -158,39 +165,47 @@ pub fn wire_levels(levels: &PatchLevels) -> Option<(u32, u32, u32)> {
         .os
         .as_deref()
         .and_then(crate::remote::patch_level_to_yyyymm);
+
     let vendor = levels
         .vendor
         .as_deref()
         .and_then(crate::remote::patch_level_to_yyyymmdd)
         .or(os);
+
     let boot = levels
         .boot
         .as_deref()
         .and_then(crate::remote::patch_level_to_yyyymmdd)
         .or(vendor);
+
     os.zip(vendor).zip(boot).map(|((o, v), b)| (o, v, b))
 }
 
 /// 补丁日期拆成 (年, 月, 日)；输入支持 `YYYY-MM-DD`、`YYYYMMDD`、`YYYY-MM`。
 fn parts(value: &str) -> Option<(u32, u32, u32)> {
     let text = value.trim();
+
     if !text.contains('-') {
         if text.len() != 8 {
             return None;
         }
+
         return Some((
             text[0..4].parse().ok()?,
             text[4..6].parse().ok()?,
             text[6..8].parse().ok()?,
         ));
     }
+
     let mut fields = text.split('-');
     let year: u32 = fields.next()?.parse().ok()?;
     let month: u32 = fields.next()?.parse().ok()?;
     let day: u32 = fields.next().and_then(|d| d.parse().ok()).unwrap_or(1);
+
     if fields.next().is_some() {
         return None;
     }
+
     Some((year, month, day))
 }
 
@@ -200,6 +215,7 @@ fn parts(value: &str) -> Option<(u32, u32, u32)> {
 /// 保持完整的 `YYYY-MM-DD`，和 ROM 里的写法一致。
 fn normalize_os(value: &str) -> Option<String> {
     let (year, month, _) = parts(value)?;
+
     (1..=12)
         .contains(&month)
         .then(|| format!("{year:04}-{month:02}-01"))
@@ -208,6 +224,7 @@ fn normalize_os(value: &str) -> Option<String> {
 /// 同 `normalize_os`，用于厂商/启动补丁（718/719）。
 fn normalize_day(value: &str) -> Option<String> {
     let (year, month, _) = parts(value)?;
+
     (1..=12)
         .contains(&month)
         .then(|| format!("{year:04}-{month:02}-01"))
@@ -216,12 +233,14 @@ fn normalize_day(value: &str) -> Option<String> {
 /// 采集 daemon 侧的全部候选值（读文件、读属性、读 AVB）。
 pub fn collect() -> Candidates {
     let props = flat_conf::props_text();
+
     // config.toml 走正式解析，不再手写行匹配：带注释、多行、转义都能正确落地，
     // 脏值（比如 `"2026-07-01"  # 手改`）也不会被当成日期。
     let trust = fs::read_to_string(consts::CONFIG_TOML)
         .ok()
         .and_then(|text| toml::from_str::<crate::config::ConfigFile>(&text).ok())
         .map(|file| file.trust);
+
     // boot 真值：AVB 是镜像事实，读不到退 vendor，再退编译日期（只信年月）。
     let truth_boot = vbmeta::boot_image_patchlevel_date()
         .ok()
@@ -229,6 +248,7 @@ pub fn collect() -> Candidates {
             property("ro.vendor.build.security_patch").filter(|value| clean(value).is_some())
         })
         .or_else(vbmeta::bootimage_date_patchlevel);
+
     Candidates {
         authored_os: flat_conf::value(&props, OS_PROP),
         authored_vendor: flat_conf::value(&props, VENDOR_PROP),
@@ -253,24 +273,32 @@ fn explicit(value: &str) -> Option<String> {
 /// 把最终值落进 `patch.state`。三行 + 来源，消费方只读这里。
 pub fn write_state(levels: &PatchLevels, source: PatchSource) -> std::io::Result<bool> {
     let mut body = String::new();
+
     if let Some(value) = &levels.os {
         body.push_str(&format!("os_patch_level={value}\n"));
     }
+
     if let Some(value) = &levels.vendor {
         body.push_str(&format!("vendor_patch_level={value}\n"));
     }
+
     if let Some(value) = &levels.boot {
         // 字段名保持 `boot_patchlevel`：老的出证侧按这个名字读。
         body.push_str(&format!("boot_patchlevel={value}\n"));
     }
+
     body.push_str(&format!("source={}\n", source.as_str()));
+
     if fs::read_to_string(STATE_PATH).ok().as_deref() == Some(body.as_str()) {
         return Ok(false);
     }
+
     fs::write(STATE_PATH, body.as_bytes())?;
+
     // keystore 域要读这份；守护 umask 若是 077，写出来就是 0600 root。
     use std::os::unix::fs::PermissionsExt;
     let _ = fs::set_permissions(STATE_PATH, fs::Permissions::from_mode(0o644));
+
     Ok(true)
 }
 
@@ -278,14 +306,17 @@ pub fn write_state(levels: &PatchLevels, source: PatchSource) -> std::io::Result
 pub fn read_state() -> Option<PatchLevels> {
     let text = fs::read_to_string(STATE_PATH).ok()?;
     let mut levels = PatchLevels::default();
+
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+
         let value = value.trim();
         if value.is_empty() {
             continue;
         }
+
         match key.trim() {
             "os_patch_level" => levels.os = Some(value.to_string()),
             "vendor_patch_level" => levels.vendor = Some(value.to_string()),
@@ -293,12 +324,14 @@ pub fn read_state() -> Option<PatchLevels> {
             _ => {}
         }
     }
+
     (levels.os.is_some() || levels.vendor.is_some() || levels.boot.is_some()).then_some(levels)
 }
 
 /// `patch.state` 里记的来源，只用于日志。
 pub fn state_source() -> Option<String> {
     let text = fs::read_to_string(STATE_PATH).ok()?;
+
     text.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
         (key.trim() == "source").then(|| value.trim().to_string())
@@ -308,6 +341,7 @@ pub fn state_source() -> Option<String> {
 /// boot 补丁日期转 epoch 秒：写 `ro.bootimage.build.date.utc` 用（检测器会拿它换算）。
 pub fn boot_epoch(value: &str) -> Option<i64> {
     let text = value.trim();
+
     let (y, m, d) = match text.split_once('-') {
         Some((y, rest)) => {
             let (m, d) = rest.split_once('-')?;
@@ -316,12 +350,15 @@ pub fn boot_epoch(value: &str) -> Option<i64> {
         None if text.len() == 8 => (&text[0..4], &text[4..6], &text[6..8]),
         _ => return None,
     };
+
     let y: i64 = y.parse().ok()?;
     let m: i64 = m.parse().ok()?;
     let d: i64 = d.parse().ok()?;
+
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
+
     Some(days_from_civil(y, m, d) * 86_400)
 }
 
@@ -333,6 +370,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let mp = (month + 9) % 12;
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+
     era * 146_097 + doe - 719_468
 }
 
@@ -346,11 +384,14 @@ mod tests {
 
     #[test]
     fn authored_beats_config_and_truth() {
-        let mut candidates = Candidates::default();
-        candidates.authored_os = Some("2026-09-01".into());
-        candidates.authored_boot = Some("2026-08-01".into());
-        candidates.declared_os = Some("2026-07-01".into());
-        candidates.truth_boot = Some("2026-08-01".into());
+        let candidates = Candidates {
+            authored_os: Some("2026-09-01".into()),
+            authored_boot: Some("2026-08-01".into()),
+            declared_os: Some("2026-07-01".into()),
+            truth_boot: Some("2026-08-01".into()),
+            ..Default::default()
+        };
+
         let (levels, source) = resolve(&candidates);
         assert_eq!(source, PatchSource::Authored);
         assert_eq!(levels.os.as_deref(), Some("2026-09-01"));
@@ -360,13 +401,16 @@ mod tests {
 
     #[test]
     fn authored_beats_config_and_truth_per_item() {
-        let mut candidates = Candidates::default();
-        candidates.authored_boot = Some("2026-07-01".into());
-        candidates.declared_boot = Some("2026-06-01".into());
-        candidates.truth_boot = Some("2026-05-01".into());
-        candidates.declared_vendor = Some("2026-04-01".into());
-        candidates.truth_vendor = Some("2026-03-01".into());
-        candidates.truth_os = Some("2026-02-01".into());
+        let candidates = Candidates {
+            authored_boot: Some("2026-07-01".into()),
+            declared_boot: Some("2026-06-01".into()),
+            truth_boot: Some("2026-05-01".into()),
+            declared_vendor: Some("2026-04-01".into()),
+            truth_vendor: Some("2026-03-01".into()),
+            truth_os: Some("2026-02-01".into()),
+            ..Default::default()
+        };
+
         let (levels, source) = resolve(&candidates);
         assert_eq!(levels.boot.as_deref(), Some("2026-07-01"));
         assert_eq!(levels.vendor.as_deref(), Some("2026-04-01"));
@@ -376,10 +420,13 @@ mod tests {
 
     #[test]
     fn patch_days_are_normalized_to_first() {
-        let mut candidates = Candidates::default();
-        candidates.authored_boot = Some("2026-09-15".into());
-        candidates.truth_vendor = Some("2026-08-07".into());
-        candidates.truth_os = Some("2026-07-23".into());
+        let candidates = Candidates {
+            authored_boot: Some("2026-09-15".into()),
+            truth_vendor: Some("2026-08-07".into()),
+            truth_os: Some("2026-07-23".into()),
+            ..Default::default()
+        };
+
         let (levels, _) = resolve(&candidates);
         assert_eq!(levels.boot.as_deref(), Some("2026-09-01"));
         assert_eq!(levels.vendor.as_deref(), Some("2026-08-01"));
@@ -388,18 +435,24 @@ mod tests {
 
     #[test]
     fn dirty_values_fall_through_instead_of_being_written() {
-        let mut candidates = Candidates::default();
-        candidates.authored_boot = Some("2026-07-01  # 手改".into());
-        candidates.truth_boot = Some("2026-05-01".into());
+        let candidates = Candidates {
+            authored_boot: Some("2026-07-01  # 手改".into()),
+            truth_boot: Some("2026-05-01".into()),
+            ..Default::default()
+        };
+
         let (levels, _) = resolve(&candidates);
         assert_eq!(levels.boot.as_deref(), Some("2026-05-01"));
     }
 
     #[test]
     fn empty_authored_value_does_not_override() {
-        let mut candidates = Candidates::default();
-        candidates.authored_boot = Some(String::new());
-        candidates.truth_boot = Some("2026-05-01".into());
+        let candidates = Candidates {
+            authored_boot: Some(String::new()),
+            truth_boot: Some("2026-05-01".into()),
+            ..Default::default()
+        };
+
         let (levels, source) = resolve(&candidates);
         assert_eq!(levels.boot.as_deref(), Some("2026-05-01"));
         assert_eq!(source, PatchSource::Truth);
@@ -412,6 +465,7 @@ mod tests {
             vendor: Some("2026-09-01".into()),
             boot: Some("2026-09-01".into()),
         };
+
         assert!(write_state(&levels, PatchSource::Authored).unwrap());
         let read = read_state().unwrap();
         assert_eq!(read, levels);
