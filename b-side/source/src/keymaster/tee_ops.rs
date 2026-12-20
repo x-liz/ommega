@@ -8,10 +8,12 @@
 //!   * sign data / sign a to-be-signed (TBS) blob / sign a challenge
 //!   * decrypt data
 //!
-//! Key blobs and certificate chains live in a process-local hot cache keyed by
-//! alias and are persisted in SQLite (`/data/adb/ommega-b/sessions.db`, see
-//! [`session_db`]), so aliases survive a relay restart; only the recently used
-//! ones stay in memory and the rest are read back by alias.
+//! Every attestation request mints a fresh key in the real TEE; a previously
+//! stored session is never returned as the result of a later attestation.
+//! The freshly minted key blob still has to be kept for the follow-up
+//! sign/decrypt requests, so active key material lives in a process-local hot
+//! store and is persisted in SQLite (`/data/adb/ommega-b/sessions.db`, see
+//! [`session_db`]). Those lookups serve key operations only, never generateKey.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -353,29 +355,6 @@ mod session_cache_tests {
         assert!(!sessions.contains_key("k0"), "最久没用过的那个被换出去");
     }
 
-    /// 同一个 alias 在两套 HAL 上各是一把钥匙：另一个 HAL 铸的会话不能当本次结果。
-    #[test]
-    fn session_from_another_hal_is_not_reused() {
-        let _guard = exclusive();
-        let tee = session(7);
-        let mut strongbox = session(9);
-        strongbox.hal_service = SYSTEM_KEYMINT_STRONGBOX;
-        assert_eq!(
-            reusable_session(Some(tee.clone()), SYSTEM_KEYMINT_DEFAULT).map(|s| s.key_blob),
-            Some(vec![7]),
-            "同一个 HAL 的会话照旧复用"
-        );
-        assert!(
-            reusable_session(Some(tee), SYSTEM_KEYMINT_STRONGBOX).is_none(),
-            "TEE 的会话不能被当成 StrongBox 的"
-        );
-        assert_eq!(
-            reusable_session(Some(strongbox), SYSTEM_KEYMINT_STRONGBOX).map(|s| s.key_blob),
-            Some(vec![9])
-        );
-        assert!(reusable_session(None, SYSTEM_KEYMINT_DEFAULT).is_none());
-    }
-
     /// 写库节流看「上次真写库」而不是「上次取用」：热 key 刚用过但库里那条很久没刷，
     /// 就得刷；刚刷过的不用再刷。
     #[test]
@@ -537,27 +516,17 @@ pub fn generate_attest_key(
     generate_attest_key_on(SYSTEM_KEYMINT_DEFAULT, alias, challenge, app_id_der, spec)
 }
 
-/// 存着的会话能不能当本次的现成结果。
-///
-/// 同一个 alias 在 TEE 和 StrongBox 上是两把不同的钥匙：拿另一个 HAL 铸的会话当结果，
-/// 等于把 TEE 的链当 StrongBox 交给调用方，key blob 本身也不通用（签名会
-/// `INVALID_KEY_BLOB`）。所以只复用同一个 HAL 的。
-fn reusable_session(existing: Option<TeeSession>, service: &str) -> Option<TeeSession> {
-    existing.filter(|session| session.hal_service == service)
-}
-
-/// Serialize check -> generate -> publish per alias, never across HAL services
-/// or unrelated aliases. Weak entries keep completed flights from retaining locks.
+/// Serialize fresh generation and publication per alias without holding a
+/// global lock. Weak entries keep completed flights from retaining locks.
 #[derive(Default)]
 struct AliasFlights {
     locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
 }
 
 impl AliasFlights {
-    fn get_or_generate(
+    fn generate_and_publish(
         &self,
         alias: &str,
-        existing: impl FnOnce() -> Option<TeeSession>,
         generate: impl FnOnce() -> Result<TeeSession>,
         publish: impl FnOnce(&TeeSession),
     ) -> Result<TeeSession> {
@@ -574,14 +543,8 @@ impl AliasFlights {
             }
         };
         let _flight = lock.lock().unwrap();
-        if let Some(session) = existing() {
-            // Alias identifies a key, not a request. Even changed parameters or
-            // StrongBox -> TEE demotion must not replace a delivered private key.
-            // Older persisted sessions have no request fingerprint; reuse them
-            // too. A genuinely new key requires a new alias.
-            return Ok(session);
-        }
-        // Failure publishes nothing, permitting retries (including demotion).
+        // No lookup/reuse here: every generateKey/attest request must reach the
+        // real TEE again. Failure publishes nothing and leaves no partial state.
         let session = generate()?;
         publish(&session);
         Ok(session)
@@ -599,16 +562,19 @@ pub fn generate_attest_key_on(
     spec: &KeySpec,
 ) -> Result<TeeSession> {
     static FLIGHTS: OnceLock<AliasFlights> = OnceLock::new();
-    let session = FLIGHTS.get_or_init(AliasFlights::default).get_or_generate(
-        alias,
-        || reusable_session(session_get(alias).ok(), service),
-        || mint_attest_key_on(service, challenge, app_id_der, spec),
-        |session| session_put(alias, session.clone()),
-    )?;
-    if session.algorithm != spec.algorithm {
-        bail!("alias already belongs to a different key algorithm");
-    }
-    Ok(session)
+    FLIGHTS
+        .get_or_init(AliasFlights::default)
+        .generate_and_publish(
+            alias,
+            || {
+                let session = mint_attest_key_on(service, challenge, app_id_der, spec)?;
+                if session.algorithm != spec.algorithm {
+                    bail!("fresh TEE key algorithm does not match the request");
+                }
+                Ok(session)
+            },
+            |session| session_put(alias, session.clone()),
+        )
 }
 
 fn mint_attest_key_on(
@@ -1435,9 +1401,8 @@ mod alias_flight_tests {
             alias: &str,
             generate: impl FnOnce() -> Result<TeeSession>,
         ) -> Result<TeeSession> {
-            self.flights.get_or_generate(
+            self.flights.generate_and_publish(
                 alias,
-                || self.sessions.lock().unwrap().get(alias).cloned(),
                 || {
                     self.generated.fetch_add(1, Ordering::SeqCst);
                     generate()
@@ -1462,7 +1427,7 @@ mod alias_flight_tests {
     }
 
     #[test]
-    fn concurrent_same_alias_reuses_actual_blob_and_chain() {
+    fn concurrent_same_alias_mints_fresh_keys_one_at_a_time() {
         let store = Store::default();
         let start = Barrier::new(8);
         thread::scope(|scope| {
@@ -1479,22 +1444,23 @@ mod alias_flight_tests {
                 })
                 .collect();
             let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            let mut keys: Vec<_> = results.iter().map(|s| s.key_blob.clone()).collect();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), 8, "each request must get its own fresh TEE key");
             for result in &results {
-                assert_eq!(result.key_blob, results[0].key_blob);
-                assert_eq!(result.cert_chain, results[0].cert_chain);
+                assert_eq!(
+                    result.cert_chain,
+                    vec![result.key_blob.clone(), result.key_blob.clone()]
+                );
                 assert_eq!(result.hal_service, SYSTEM_KEYMINT_STRONGBOX);
             }
         });
-        assert_eq!(store.generated.load(Ordering::SeqCst), 1);
-        // A changed/demoted request after success cannot overwrite the key.
-        let result = store
-            .request("same", || panic!("successful alias must not mint again"))
-            .unwrap();
-        assert_eq!(result.hal_service, SYSTEM_KEYMINT_STRONGBOX);
+        assert_eq!(store.generated.load(Ordering::SeqCst), 8);
     }
 
     #[test]
-    fn failed_strongbox_can_retry_on_tee_but_success_is_fixed() {
+    fn failed_request_publishes_nothing_and_next_request_mints_fresh() {
         let store = Store::default();
         assert!(store
             .request("retry", || Err(anyhow!("StrongBox unavailable")))
@@ -1504,16 +1470,26 @@ mod alias_flight_tests {
             .request("retry", || Ok(session(SYSTEM_KEYMINT_DEFAULT, 42)))
             .unwrap();
         let repeat = store
-            .request("retry", || panic!("must reuse after success"))
+            .request("retry", || Ok(session(SYSTEM_KEYMINT_DEFAULT, 43)))
             .unwrap();
-        assert_eq!(repeat.key_blob, retry.key_blob);
-        assert_eq!(repeat.cert_chain, retry.cert_chain);
+        assert_ne!(repeat.key_blob, retry.key_blob);
+        assert_ne!(repeat.cert_chain, retry.cert_chain);
         assert_eq!(repeat.hal_service, SYSTEM_KEYMINT_DEFAULT);
-        assert_eq!(store.generated.load(Ordering::SeqCst), 2);
+        assert_eq!(store.generated.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            store
+                .sessions
+                .lock()
+                .unwrap()
+                .get("retry")
+                .unwrap()
+                .key_blob,
+            repeat.key_blob
+        );
     }
 
     #[test]
-    fn existing_session_is_reused_without_generation() {
+    fn existing_session_is_replaced_without_being_returned() {
         let store = Store::default();
         let persisted = session(SYSTEM_KEYMINT_DEFAULT, 7);
         store
@@ -1521,12 +1497,22 @@ mod alias_flight_tests {
             .lock()
             .unwrap()
             .insert("loaded".to_string(), persisted.clone());
-        let result = store
-            .request("loaded", || panic!("loaded session must be reused"))
-            .unwrap();
-        assert_eq!(result.key_blob, persisted.key_blob);
-        assert_eq!(result.cert_chain, persisted.cert_chain);
-        assert_eq!(store.generated.load(Ordering::SeqCst), 0);
+        let fresh = session(SYSTEM_KEYMINT_DEFAULT, 8);
+        let result = store.request("loaded", || Ok(fresh.clone())).unwrap();
+        assert_ne!(result.key_blob, persisted.key_blob);
+        assert_eq!(result.key_blob, fresh.key_blob);
+        assert_eq!(result.cert_chain, fresh.cert_chain);
+        assert_eq!(store.generated.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store
+                .sessions
+                .lock()
+                .unwrap()
+                .get("loaded")
+                .unwrap()
+                .key_blob,
+            fresh.key_blob
+        );
     }
 
     #[test]

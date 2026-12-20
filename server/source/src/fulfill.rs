@@ -49,7 +49,7 @@ struct Session {
     leaf_key_pem: String,
     /// 解析好的叶子私钥，惰性缓存（只解析一次，`Arc` 共享）。
     cached_key: Arc<OnceLock<Arc<cert::KeyMaterial>>>,
-    /// 落盘用的 Fernet 密文，`put_session` 算一次后复用。
+    /// 落盘用的 Fernet 密文，`replace_session` 算一次后复用。
     leaf_key_cipher: String,
     created_epoch_ms: u64,
     /// 最后一次被取用的时间（毫秒）；TTL 和 LRU 都按它算。
@@ -72,7 +72,7 @@ impl From<&Session> for SessionFile {
     fn from(s: &Session) -> Self {
         SessionFile {
             chain_pem: s.chain_pem.clone(),
-            // 非空由 put_session / From<SessionFile> 保证；为空时在这里现加密兜底。
+            // 非空由 replace_session / From<SessionFile> 保证；为空时在这里现加密兜底。
             leaf_key_pem: if s.leaf_key_cipher.is_empty() {
                 crate::crypto::encrypt_private_pem(&s.leaf_key_pem)
             } else {
@@ -295,7 +295,7 @@ impl Fulfill {
     fn persist_session(&self, alias: &str, session: &Session) {
         let row = crate::statedb::SessionRow {
             chain_pem: session.chain_pem.clone(),
-            // 密文在 put_session 算过一次，这里直接复用；未算过则现加密。
+            // 密文在 replace_session 算过一次，这里直接复用；未算过则现加密。
             leaf_key_pem: SessionFile::from(session).leaf_key_pem,
             created_epoch_ms: session.created_epoch_ms,
             used_epoch_ms: session.used_epoch_ms,
@@ -375,7 +375,7 @@ impl Fulfill {
         }
     }
 
-    fn put_session(&self, alias: &str, mut s: Session) -> Session {
+    fn replace_session(&self, alias: &str, mut s: Session) -> Session {
         // 密文在这里算一次，之后每次落盘直接复用（见 persist_session）。
         s.leaf_key_cipher = crate::crypto::encrypt_private_pem(&s.leaf_key_pem);
         let now_ms = Utc::now().timestamp_millis() as u64;
@@ -387,19 +387,9 @@ impl Fulfill {
         }
         let mut inner = crate::util::mu(&self.inner);
         let due = self.purge_if_due(&mut inner.sessions, now_ms);
-        // First successful publication wins, even if a caller bypasses the gate.
-        let existing = inner
-            .sessions
-            .get(alias)
-            .filter(|s| !Self::session_expired(s))
-            .cloned();
-        if let Some(existing) = existing {
-            drop(inner);
-            if due {
-                self.purge_store(now_ms);
-            }
-            return existing;
-        }
+        // A generateKey/attest request always owns a fresh key and replaces the
+        // old one for this internal alias. Never return a previously stored
+        // session as the result of a new attestation.
         inner.sessions.insert(alias.to_string(), s.clone());
         Self::enforce_memory_cap(&mut inner.sessions);
         drop(inner);
@@ -409,16 +399,14 @@ impl Fulfill {
         s
     }
 
-    /// Serialize check -> generate -> publish for the alias, not globally.
-    ///
-    /// `want_level` 是请求的 `attestation_security_level`（1 = TEE、2 = StrongBox）；
-    /// 缓存的链级别与它不符就丢掉重建。
-    fn session_or_generate(
+    /// Serialize generate -> validate -> publish -> persist for one alias,
+    /// never across unrelated aliases. There is deliberately no cache hit on
+    /// this path: every attestation must build and store a new leaf key.
+    fn session_generate(
         &self,
         alias: &str,
-        want_level: i64,
         generate: impl FnOnce() -> anyhow::Result<Session>,
-    ) -> anyhow::Result<(Session, bool)> {
+    ) -> anyhow::Result<Session> {
         let gate = {
             let mut gates = crate::util::mu(&self.attest_gates);
             gates.retain(|_, gate| gate.strong_count() > 0);
@@ -431,24 +419,9 @@ impl Fulfill {
             }
         };
         let _guard = crate::util::mu(&gate);
-        if let Some(session) = self.get_session(alias) {
-            if Self::session_level_matches(&session.chain_pem, want_level) {
-                return Ok((session, false));
-            }
-            tracing::info!(
-                "session_or_generate: alias={alias} 缓存的链级别与请求级别 {want_level} 不符，重建"
-            );
-            // 先丢掉旧的：`put_session` 只保留先发布的那条，不删无法写入新链。
-            self.forget_session(alias);
-        }
-        let session = self.put_session(alias, generate()?);
-        Ok((session, true))
-    }
-
-    /// 缓存的链与请求的安全级别是否匹配（未标级别按 TEE 处理）。
-    fn session_level_matches(chain_pem: &str, want_level: i64) -> bool {
-        let cached_strongbox = cert::chain_security_level(chain_pem) == Some(2);
-        cached_strongbox == (want_level >= 2)
+        let session = self.replace_session(alias, generate()?);
+        self.persist_session(alias, &session);
+        Ok(session)
     }
 
     /// Algorithm string implied by an A-side attest context ("ec" | "rsa").
@@ -977,47 +950,44 @@ impl Fulfill {
         // （serverbox 模式的 session）时用它签发子证书；不在本端则交给下一层
         // （真机 B），**不**改用身份自带的签发密钥冒充。
         let issuer = self.server_issuer(ctx)?;
-        let want_level = params.security_level;
-        let (session, generated) = self.session_or_generate(alias, want_level, || {
-            let (chain_pem, leaf_key_pem) = match &issuer {
-                Some((issuer_key_pem, issuer_chain_pem)) => cert::build_attested_chain_with_issuer(
-                    identity,
-                    &params,
-                    issuer_key_pem,
-                    issuer_chain_pem,
-                )?,
-                None => cert::build_attested_chain(identity, &params)?,
-            };
-            let now_ms = Utc::now().timestamp_millis() as u64;
-            Ok(Session {
-                chain_pem,
-                leaf_key_pem,
-                cached_key: Arc::new(OnceLock::new()),
-                leaf_key_cipher: String::new(),
-                created_epoch_ms: now_ms,
-                used_epoch_ms: now_ms,
-            })
-        })?;
-        // Normal requests derive their alias from key parameters. Defend also
-        // against legacy/duplicate aliases: never return or replace an existing
-        // EC key for an RSA request (or vice versa).
-        let cached_algorithm =
-            key_algorithm(&parse_leaf_key(&session.leaf_key_pem).map_err(|e| {
-                anyhow::anyhow!("cached session for alias {alias}: invalid leaf key: {e}")
-            })?);
-        anyhow::ensure!(
-            cached_algorithm == params.algorithm,
-            "cached session algorithm mismatch for alias {alias}: cached {}, requested {}; existing session preserved",
-            if cached_algorithm == cert::KM_ALG_RSA { "RSA" } else { "EC" },
-            if params.algorithm == cert::KM_ALG_RSA { "RSA" } else { "EC" }
-        );
-        if let Some(error) = cert::validate_identity_pem(&session.leaf_key_pem, &session.chain_pem)
-        {
-            anyhow::bail!("cached session for alias {alias}: invalid leaf key/chain: {error}; existing session preserved");
-        }
-        if generated {
-            self.persist_session(alias, &session);
-        }
+        let session =
+            self.session_generate(alias, || {
+                let (chain_pem, leaf_key_pem) = match &issuer {
+                    Some((issuer_key_pem, issuer_chain_pem)) => {
+                        cert::build_attested_chain_with_issuer(
+                            identity,
+                            &params,
+                            issuer_key_pem,
+                            issuer_chain_pem,
+                        )?
+                    }
+                    None => cert::build_attested_chain(identity, &params)?,
+                };
+                let leaf_algorithm =
+                    key_algorithm(&parse_leaf_key(&leaf_key_pem).map_err(|e| {
+                        anyhow::anyhow!("fresh session for alias {alias}: invalid leaf key: {e}")
+                    })?);
+                anyhow::ensure!(
+                leaf_algorithm == params.algorithm,
+                "fresh session algorithm mismatch for alias {alias}: generated {}, requested {}",
+                if leaf_algorithm == cert::KM_ALG_RSA { "RSA" } else { "EC" },
+                if params.algorithm == cert::KM_ALG_RSA { "RSA" } else { "EC" }
+            );
+                if let Some(error) = cert::validate_identity_pem(&leaf_key_pem, &chain_pem) {
+                    anyhow::bail!(
+                        "fresh session for alias {alias}: invalid leaf key/chain: {error}"
+                    );
+                }
+                let now_ms = Utc::now().timestamp_millis() as u64;
+                Ok(Session {
+                    chain_pem,
+                    leaf_key_pem,
+                    cached_key: Arc::new(OnceLock::new()),
+                    leaf_key_cipher: String::new(),
+                    created_epoch_ms: now_ms,
+                    used_epoch_ms: now_ms,
+                })
+            })?;
         let chain_pem = session.chain_pem;
         let new_leaf_key_pem = session.leaf_key_pem;
 
@@ -1795,7 +1765,7 @@ mod tests {
     }
 
     #[test]
-    fn late_worker_and_retry_share_key_while_other_alias_proceeds() {
+    fn same_alias_serializes_fresh_generation_while_other_alias_proceeds() {
         let f = fulfill();
         let calls = AtomicUsize::new(0);
         let (entered_tx, entered_rx) = mpsc::channel();
@@ -1806,29 +1776,26 @@ mod tests {
             let worker_calls = &calls;
             let late = scope.spawn(move || {
                 worker_f
-                    .session_or_generate("same", 1, || {
+                    .session_generate("same", || {
                         worker_calls.fetch_add(1, Ordering::SeqCst);
                         entered_tx.send(()).unwrap();
                         release_rx.recv().unwrap();
                         Ok(session("original"))
                     })
                     .unwrap()
-                    .0
             });
             entered_rx.recv().unwrap();
             let retry = scope.spawn(|| {
-                f.session_or_generate("same", 1, || {
+                f.session_generate("same", || {
                     calls.fetch_add(1, Ordering::SeqCst);
                     Ok(session("replacement"))
                 })
                 .unwrap()
-                .0
             });
             scope.spawn(|| {
                 let s = f
-                    .session_or_generate("other", 1, || Ok(session("independent")))
-                    .unwrap()
-                    .0;
+                    .session_generate("other", || Ok(session("independent")))
+                    .unwrap();
                 other_tx.send(s).unwrap();
             });
             // No sleep: the other alias must complete while the first is held.
@@ -1837,9 +1804,8 @@ mod tests {
             assert_eq!(independent.unwrap().leaf_key_pem, "independent");
             let original = late.join().unwrap();
             let returned = retry.join().unwrap();
-            assert_eq!(original.leaf_key_pem, returned.leaf_key_pem);
-            assert_eq!(original.chain_pem, returned.chain_pem);
-            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_ne!(original.leaf_key_pem, returned.leaf_key_pem);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
             assert_eq!(
                 f.get_session("same").unwrap().leaf_key_pem,
                 returned.leaf_key_pem
@@ -1848,170 +1814,59 @@ mod tests {
     }
 
     #[test]
-    fn failed_snapshot_allows_demotion_but_success_cannot_be_replaced() {
+    fn failed_generation_preserves_previous_and_success_replaces_it() {
         let f = fulfill();
         assert!(f
-            .session_or_generate("alias", 1, || anyhow::bail!("StrongBox failed"))
+            .session_generate("alias", || anyhow::bail!("StrongBox failed"))
             .is_err());
-        let (tee, generated) = f
-            .session_or_generate("alias", 1, || Ok(session("TEE")))
-            .unwrap();
-        assert!(generated);
-        let (retry, generated) = f
-            .session_or_generate("alias", 1, || panic!("must reuse success"))
-            .unwrap();
-        assert!(!generated);
-        assert_eq!(retry.chain_pem, tee.chain_pem);
-        assert_eq!(retry.leaf_key_pem, tee.leaf_key_pem);
-        assert_eq!(retry.created_epoch_ms, tee.created_epoch_ms);
-        // Defensive publication also preserves an already returned key.
+        let tee = f.session_generate("alias", || Ok(session("TEE"))).unwrap();
+        assert!(f
+            .session_generate("alias", || anyhow::bail!("StrongBox failed again"))
+            .is_err());
         assert_eq!(
-            f.put_session("alias", session("StrongBox")).leaf_key_pem,
+            f.get_session("alias").unwrap().leaf_key_pem,
             tee.leaf_key_pem
         );
-    }
-
-    #[test]
-    fn cached_leaf_algorithm_mismatch_is_rejected_without_replacement() {
-        let f = fulfill();
-        for (cached, requested) in [("ec", cert::KM_ALG_RSA), ("rsa", cert::KM_ALG_EC)] {
-            let material = cert::generate_self_signed(cached, 1).unwrap();
-            let mut original = session(&material.private_key_pem);
-            original.chain_pem = material.certificate_chain_pem;
-            crate::util::mu(&f.inner)
-                .sessions
-                .insert("legacy-alias".into(), original.clone());
-            // An invalid issuer proves rejection occurs on the actual cached
-            // material, without generating a replacement.
-            let identity = DeviceIdentity {
-                device_id: "device".into(),
-                algorithm: "ec".into(),
-                certificate_chain_pem: String::new(),
-                private_key_pem_cipher: String::new(),
-                active: true,
-                machine_id: String::new(),
-                created_at: String::new(),
-            };
-            let response = f.attest_from_identity(
-                &json!({"alias": "legacy-alias", "device_attest_context": {"key_algorithm": requested}}),
-                &identity,
-                "server_keybox",
-            )
+        let fresh = f
+            .session_generate("alias", || Ok(session("StrongBox")))
             .unwrap();
-            let error = response["error"].as_str().unwrap();
-            assert!(
-                error.contains("cached session algorithm mismatch"),
-                "{error}"
-            );
-            assert!(error.contains("existing session preserved"));
-            assert!(response.get("cert_chain").is_none());
-            let retained = f.get_session("legacy-alias").unwrap();
-            assert_eq!(retained.chain_pem, original.chain_pem);
-            assert_eq!(retained.leaf_key_pem, original.leaf_key_pem);
-            assert_eq!(retained.created_epoch_ms, original.created_epoch_ms);
-
-            // Matching private-key algorithm alone is insufficient: the chain
-            // leaf must match that key too.
-            let other =
-                cert::generate_self_signed(if cached == "ec" { "rsa" } else { "ec" }, 1).unwrap();
-            crate::util::mu(&f.inner)
-                .sessions
-                .get_mut("legacy-alias")
-                .unwrap()
-                .chain_pem = other.certificate_chain_pem;
-            let error = f
-                .attest_and_cache(
-                    &identity,
-                    "legacy-alias",
-                    &json!({"algorithm": cached}),
-                    b"",
-                )
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("invalid leaf key/chain"), "{error}");
-        }
+        assert_ne!(fresh.leaf_key_pem, tee.leaf_key_pem);
+        assert_eq!(fresh.leaf_key_pem, "StrongBox");
+        assert_eq!(f.get_session("alias").unwrap().leaf_key_pem, "StrongBox");
     }
 
     #[test]
-    fn loaded_session_is_reused_and_expired_session_is_recreated() {
+    fn loaded_session_is_replaced_by_a_fresh_attestation() {
         let f = fulfill();
-        let material = cert::generate_self_signed("ec", 1).unwrap();
-        let mut old = session(&material.private_key_pem);
-        old.chain_pem = material.certificate_chain_pem;
-        old.created_epoch_ms -= 1000;
+        let old_material = cert::generate_self_signed("ec", 1).unwrap();
+        let mut old = session(&old_material.private_key_pem);
+        old.chain_pem = old_material.certificate_chain_pem.clone();
         crate::util::mu(&f.inner)
             .sessions
             .insert("alias".into(), old.clone());
-        let (reused, generated) = f
-            .session_or_generate("alias", 1, || panic!("loaded session must be reused"))
-            .unwrap();
-        assert!(!generated);
-        assert_eq!(reused.created_epoch_ms, old.created_epoch_ms);
-        // Even an identity rotation / differing device snapshot cannot mint a
-        // replacement. Invalid issuer material would fail if generation ran.
+        let identity_material = cert::generate_self_signed("ec", 1).unwrap();
         let identity = DeviceIdentity {
             device_id: "rotated-device".into(),
             algorithm: "ec".into(),
-            certificate_chain_pem: String::new(),
-            private_key_pem_cipher: String::new(),
+            certificate_chain_pem: identity_material.certificate_chain_pem,
+            private_key_pem_cipher: identity_material.private_key_pem,
             active: true,
             machine_id: String::new(),
             created_at: String::new(),
         };
         let (chain, fingerprint, chain_only) = f
-            .attest_and_cache(&identity, "alias", &json!({}), b"different")
+            .attest_and_cache(&identity, "alias", &json!({}), b"fresh")
             .unwrap();
         assert!(!chain_only, "普通请求应走 session，不是只铸证");
-        assert_eq!(chain, old.chain_pem);
-        assert_eq!(
+        assert_ne!(chain, old.chain_pem, "旧链不能作为新的 attest 结果返回");
+        assert_ne!(
             fingerprint,
             base64::engine::general_purpose::STANDARD
                 .encode(openssl::sha::sha256(old.leaf_key_pem.as_bytes()))
         );
-        crate::util::mu(&f.inner)
-            .sessions
-            .get_mut("alias")
-            .unwrap()
-            .used_epoch_ms =
-            Utc::now().timestamp_millis() as u64 - SESSION_TTL.as_millis() as u64 - 1;
-        let (fresh, generated) = f
-            .session_or_generate("alias", 1, || Ok(session("fresh")))
-            .unwrap();
-        assert!(generated);
-        assert_eq!(fresh.leaf_key_pem, "fresh");
-    }
-
-    /// 同一个 alias 换了安全级别就不能复用：缓存级别与请求级别不符时必须重建，
-    /// 否则 App 要 StrongBox 却拿到缓存的 TEE 链。
-    #[test]
-    fn cached_session_is_rebuilt_when_the_level_changes() {
-        let f = fulfill();
-        // 用真实链。
-        let material = cert::generate_self_signed("ec", 1).unwrap();
-        let tee_chain = material.certificate_chain_pem.clone();
-        let mut tee = session(&material.private_key_pem);
-        tee.chain_pem = tee_chain.clone();
-        crate::util::mu(&f.inner)
-            .sessions
-            .insert("level-alias".into(), tee.clone());
-
-        // 同级别：复用，不重新生成。
-        let (again, generated) = f
-            .session_or_generate("level-alias", 1, || panic!("same level must reuse"))
-            .unwrap();
-        assert!(!generated);
-        assert_eq!(again.leaf_key_pem, tee.leaf_key_pem);
-
-        // 换成 StrongBox：必须重建。
-        let (sb, generated) = f
-            .session_or_generate("level-alias", 2, || Ok(session("sb-new")))
-            .unwrap();
-        assert!(generated, "级别变了就不能再复用缓存");
-        assert_eq!(sb.leaf_key_pem, "sb-new");
-
-        // 级别判定本身：没标级别的链只能算 TEE。
-        assert!(Fulfill::session_level_matches(&tee_chain, 1));
-        assert!(!Fulfill::session_level_matches(&tee_chain, 2));
+        let current = f.get_session("alias").unwrap();
+        assert_eq!(current.chain_pem, chain);
+        assert_ne!(current.leaf_key_pem, old.leaf_key_pem);
     }
 
     /// 热缓存里没有的会话得回库查出来，而且用一次就把「最后使用」顶到当下。
