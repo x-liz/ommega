@@ -37,9 +37,11 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
     command_name: &str,
 ) -> bool {
     let expects_reply = (tr.flags & super::super::binder::TF_ONE_WAY) == 0;
-    if expects_reply {
-        push_pending_frame(connection);
-    }
+    let probe_frame = if expects_reply {
+        push_pending_frame(connection)
+    } else {
+        0
+    };
 
     if forward::is_bypassed() {
         debug!(
@@ -64,6 +66,12 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
     };
 
     let (data, data_size, offsets, offsets_size) = transaction_parts(tr);
+    let caller = CallerInfo {
+        uid: i64::from(tr.sender_euid.max(0)),
+        sid: caller_sid.unwrap_or_default(),
+        pid: i64::from(tr.sender_pid),
+    };
+    let caller_uid = caller.uid;
     let request_interface =
         match parcel::peek_request_interface(data, data_size, offsets, offsets_size) {
             Ok(interface) => interface,
@@ -73,6 +81,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                         "event=decision failed to read keystore interface code=0x{:x}: {:#}",
                         tr.code, error
                     );
+                    probe::log_transaction_failure(
+                        probe_frame,
+                        "interface",
+                        "unknown",
+                        &caller,
+                        tr.code,
+                        tr.flags,
+                        data_size,
+                        offsets_size,
+                        &error,
+                    );
                 }
                 return false;
             }
@@ -80,12 +99,6 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
     if !is_known_keystore_interface(&request_interface) {
         return false;
     }
-    let caller = CallerInfo {
-        uid: i64::from(tr.sender_euid.max(0)),
-        sid: caller_sid.unwrap_or_default(),
-        pid: i64::from(tr.sender_pid),
-    };
-    let caller_uid = caller.uid;
     // Authorization events are emitted by system auth components, not by the
     // app that later uses an auth-bound key. Mirror this global keystore state
     // after the system service accepts it; scoop still gates app key traffic.
@@ -313,6 +326,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                         "event=decision failed to parse IKeystoreService request code=0x{:x}: {:#}",
                         tr.code, error
                     );
+                    probe::log_transaction_failure(
+                        probe_frame,
+                        "service",
+                        identify::KEYSTORE_SERVICE_INTERFACE,
+                        &caller,
+                        tr.code,
+                        tr.flags,
+                        data_size,
+                        offsets_size,
+                        &error,
+                    );
                     return false;
                 }
             };
@@ -330,6 +354,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 warn!(
                     "event=decision ommega grant ownership probe failed for uid={} pid={}: {:#}; returning SYSTEM_ERROR without executing System",
                     caller.uid, caller.pid, error
+                );
+                probe::log_service_request(
+                    probe_frame,
+                    &caller,
+                    &request,
+                    &decision.packages,
+                    RouteTarget::Ommega,
+                    tr.code,
+                    tr.flags,
+                    data_size,
+                    offsets_size,
                 );
                 block_system_request(tr);
                 if expects_reply {
@@ -407,6 +442,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
             "event=route method={:?} uid={} pid={} route={:?}",
             method, caller.uid, caller.pid, route
         );
+        probe::log_service_request(
+            probe_frame,
+            &caller,
+            &request,
+            &decision.packages,
+            route,
+            original_code,
+            tr.flags,
+            data_size,
+            offsets_size,
+        );
 
         let pending = PendingServiceCall {
             request,
@@ -451,6 +497,21 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 "event=decision skipping IKeystoreSecurityLevel request for unmapped target ptr=0x{:x} cookie=0x{:x}",
                 target.ptr, target.cookie
             );
+            probe::log_transaction_failure(
+                probe_frame,
+                "security_level_target",
+                identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                &caller,
+                tr.code,
+                tr.flags,
+                data_size,
+                offsets_size,
+                &anyhow::anyhow!(
+                    "unmapped security-level target ptr=0x{:x} cookie=0x{:x}",
+                    target.ptr,
+                    target.cookie
+                ),
+            );
             return false;
         };
 
@@ -466,6 +527,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 debug!(
                     "event=decision failed to parse IKeystoreSecurityLevel request code=0x{:x}: {:#}",
                     tr.code, error
+                );
+                probe::log_transaction_failure(
+                    probe_frame,
+                    "security_level",
+                    identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                    &caller,
+                    tr.code,
+                    tr.flags,
+                    data_size,
+                    offsets_size,
+                    &error,
                 );
                 return false;
             }
@@ -483,6 +555,18 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 warn!(
                     "event=decision ommega grant ownership probe failed for uid={} pid={}: {:#}; returning SYSTEM_ERROR without executing System",
                     caller.uid, caller.pid, error
+                );
+                probe::log_security_level_request(
+                    probe_frame,
+                    &caller,
+                    &request,
+                    &decision.packages,
+                    RouteTarget::Ommega,
+                    target_info.security_level,
+                    tr.code,
+                    tr.flags,
+                    data_size,
+                    offsets_size,
                 );
                 block_system_request(tr);
                 if expects_reply {
@@ -551,6 +635,18 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
             "event=route security_level_method={:?} uid={} pid={} route={:?} security_level={:?}",
             method, caller.uid, caller.pid, route, target_info.security_level
         );
+        probe::log_security_level_request(
+            probe_frame,
+            &caller,
+            &request,
+            &decision.packages,
+            route,
+            target_info.security_level,
+            tr.code,
+            tr.flags,
+            data_size,
+            offsets_size,
+        );
 
         let mut pending = PendingSecurityLevelCall {
             request,
@@ -604,6 +700,21 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 "event=decision skipping IKeystoreOperation request for unmapped target ptr=0x{:x} cookie=0x{:x}",
                 target.ptr, target.cookie
             );
+            probe::log_transaction_failure(
+                probe_frame,
+                "operation_target",
+                identify::KEYSTORE_OPERATION_INTERFACE,
+                &caller,
+                tr.code,
+                tr.flags,
+                data_size,
+                offsets_size,
+                &anyhow::anyhow!(
+                    "unmapped operation target ptr=0x{:x} cookie=0x{:x}",
+                    target.ptr,
+                    target.cookie
+                ),
+            );
             return false;
         };
 
@@ -619,6 +730,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 debug!(
                     "event=decision failed to parse IKeystoreOperation request code=0x{:x}: {:#}",
                     tr.code, error
+                );
+                probe::log_transaction_failure(
+                    probe_frame,
+                    "operation",
+                    identify::KEYSTORE_OPERATION_INTERFACE,
+                    &caller,
+                    tr.code,
+                    tr.flags,
+                    data_size,
+                    offsets_size,
+                    &error,
                 );
                 return false;
             }
@@ -640,6 +762,16 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
         info!(
             "event=route operation_method={:?} uid={} pid={} route={:?}",
             method, caller.uid, caller.pid, operation_target.route
+        );
+        probe::log_operation_request(
+            probe_frame,
+            &caller,
+            &request,
+            operation_target.route,
+            tr.code,
+            tr.flags,
+            data_size,
+            offsets_size,
         );
 
         let pending = PendingOperationCall {

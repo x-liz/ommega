@@ -76,6 +76,7 @@ struct PendingReplyFrame {
     connection: BinderStateKey,
     pending: Option<PendingCall>,
     claimed: bool,
+    started: Instant,
 }
 
 impl PendingCall {
@@ -126,14 +127,14 @@ pub(in crate::hook) unsafe fn handle_bc_reply(
     connection: BinderStateKey,
     tr: &mut binder_transaction_data,
 ) -> Option<u64> {
-    let (frame_id, pending) = PENDING_REPLY_QUEUE.with(|slot| {
+    let (frame_id, started, pending) = PENDING_REPLY_QUEUE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let frame = slot
             .iter_mut()
             .rev()
             .find(|frame| frame.connection == connection && !frame.claimed)?;
         frame.claimed = true;
-        Some((frame.id, frame.pending.take()))
+        Some((frame.id, frame.started, frame.pending.take()))
     })?;
     let Some(mut pending) = pending else {
         return Some(frame_id);
@@ -231,7 +232,7 @@ pub(in crate::hook) unsafe fn handle_bc_reply(
         }
     };
 
-    match result {
+    let outcome = match result {
         Ok(Some(reply)) => {
             let (kind, method, uid, pid) = pending.reply_log_context();
             install_outbound_reply(connection, tr, reply);
@@ -250,6 +251,7 @@ pub(in crate::hook) unsafe fn handle_bc_reply(
                 tr.offsets_size,
                 describe_transaction_objects(tr),
             );
+            "rewritten"
         }
         Ok(None) => {
             let observed = match &pending {
@@ -262,13 +264,17 @@ pub(in crate::hook) unsafe fn handle_bc_reply(
                 _ => Ok(None),
             };
             match observed {
-                Ok(Some(reply)) => install_outbound_reply(connection, tr, reply),
-                Ok(None) => {}
+                Ok(Some(reply)) => {
+                    install_outbound_reply(connection, tr, reply);
+                    "observed_rewritten"
+                }
+                Ok(None) => "preserved_system",
                 Err(error) => {
                     warn!(
                         "event=route failed to observe preserved system fallback reply: {:#}",
                         error
                     );
+                    "observe_failed_preserved_system"
                 }
             }
         }
@@ -278,15 +284,26 @@ pub(in crate::hook) unsafe fn handle_bc_reply(
                     "event=reply failed to rewrite pending reply: {:#}; keeping original system reply",
                     error
                 );
+                "rewrite_failed_preserved_system"
             } else {
                 warn!(
                     "event=reply failed to rewrite authoritative ommega reply: {:#}; returning SYSTEM_ERROR",
                     error
                 );
                 install_outbound_reply(connection, tr, synthetic_fallback_reply());
+                "rewrite_failed_synthetic_error"
             }
         }
-    }
+    };
+    probe::log_reply(
+        frame_id,
+        &pending,
+        started,
+        outcome,
+        tr,
+        original_data_size,
+        original_offsets_size,
+    );
     Some(frame_id)
 }
 
@@ -329,15 +346,18 @@ unsafe fn install_outbound_reply(
     });
 }
 
-pub(in crate::hook) fn push_pending_frame(connection: BinderStateKey) {
+pub(in crate::hook) fn push_pending_frame(connection: BinderStateKey) -> u64 {
+    let id = NEXT_PENDING_REPLY_FRAME_ID.fetch_add(1, Ordering::Relaxed);
     PENDING_REPLY_QUEUE.with(|slot| {
         slot.borrow_mut().push(PendingReplyFrame {
-            id: NEXT_PENDING_REPLY_FRAME_ID.fetch_add(1, Ordering::Relaxed),
+            id,
             connection,
             pending: None,
             claimed: false,
+            started: Instant::now(),
         });
     });
+    id
 }
 
 pub(super) fn replace_top_pending(connection: BinderStateKey, pending: PendingCall) {

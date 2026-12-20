@@ -36,6 +36,7 @@ use rsbinder::{ExceptionCode, Status, StatusCode, Strong};
 
 mod mirror;
 mod pending;
+mod probe;
 mod replay;
 mod reply;
 mod request;
