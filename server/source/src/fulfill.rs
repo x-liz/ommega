@@ -174,10 +174,6 @@ impl Fulfill {
         }
     }
 
-    fn session_expired(s: &Session) -> bool {
-        Self::session_expired_at(s, Utc::now().timestamp_millis() as u64)
-    }
-
     fn session_expired_at(s: &Session, now_ms: u64) -> bool {
         now_ms.saturating_sub(s.used_epoch_ms) > SESSION_TTL.as_millis() as u64
     }
