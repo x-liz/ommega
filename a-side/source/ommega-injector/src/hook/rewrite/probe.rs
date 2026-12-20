@@ -10,6 +10,16 @@ const MAX_VALUE_CHARS: usize = 96;
 const ALIAS_HEAD_CHARS: usize = 40;
 const ALIAS_TAIL_CHARS: usize = 16;
 
+pub(super) struct TransactionTrace<'a> {
+    pub(super) frame_id: u64,
+    pub(super) caller: &'a CallerInfo,
+    pub(super) interface: &'static str,
+    pub(super) code: u32,
+    pub(super) flags: u32,
+    pub(super) data_size: usize,
+    pub(super) offsets_size: usize,
+}
+
 fn stable_hash(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
@@ -241,91 +251,93 @@ fn operation_request_detail(request: &ParsedOperationRequest) -> String {
 }
 
 pub(super) fn log_service_request(
-    frame_id: u64,
-    caller: &CallerInfo,
+    trace: &TransactionTrace<'_>,
     request: &ParsedServiceRequest,
     packages: &[String],
     route: RouteTarget,
-    code: u32,
-    flags: u32,
-    data_size: usize,
-    offsets_size: usize,
 ) {
     info!(
-        "event=probe_req frame={frame_id} kind=service method={:?} uid={} pid={} sid={:?} \
-         packages={packages:?} route={route:?} code=0x{code:x} flags=0x{flags:x} \
-         parcel_data_size={data_size} parcel_offsets_size={offsets_size} detail=\"{}\"",
+        "event=probe_req frame={} kind=service method={:?} uid={} pid={} sid={:?} \
+         packages={packages:?} route={route:?} code=0x{:x} flags=0x{:x} \
+         parcel_data_size={} parcel_offsets_size={} detail=\"{}\"",
+        trace.frame_id,
         request.method(),
-        caller.uid,
-        caller.pid,
-        caller.sid,
+        trace.caller.uid,
+        trace.caller.pid,
+        trace.caller.sid,
+        trace.code,
+        trace.flags,
+        trace.data_size,
+        trace.offsets_size,
         service_request_detail(request),
     );
 }
 
 pub(super) fn log_security_level_request(
-    frame_id: u64,
-    caller: &CallerInfo,
+    trace: &TransactionTrace<'_>,
     request: &ParsedSecurityLevelRequest,
     packages: &[String],
     route: RouteTarget,
     security_level: crate::android::hardware::security::keymint::SecurityLevel::SecurityLevel,
-    code: u32,
-    flags: u32,
-    data_size: usize,
-    offsets_size: usize,
 ) {
     info!(
-        "event=probe_req frame={frame_id} kind=security-level method={:?} uid={} pid={} sid={:?} \
-         packages={packages:?} route={route:?} security_level={security_level:?} code=0x{code:x} \
-         flags=0x{flags:x} parcel_data_size={data_size} parcel_offsets_size={offsets_size} \
+        "event=probe_req frame={} kind=security-level method={:?} uid={} pid={} sid={:?} \
+         packages={packages:?} route={route:?} security_level={security_level:?} code=0x{:x} \
+         flags=0x{:x} parcel_data_size={} parcel_offsets_size={} \
          detail=\"{}\"",
+        trace.frame_id,
         request.method(),
-        caller.uid,
-        caller.pid,
-        caller.sid,
+        trace.caller.uid,
+        trace.caller.pid,
+        trace.caller.sid,
+        trace.code,
+        trace.flags,
+        trace.data_size,
+        trace.offsets_size,
         security_level_request_detail(request),
     );
 }
 
 pub(super) fn log_operation_request(
-    frame_id: u64,
-    caller: &CallerInfo,
+    trace: &TransactionTrace<'_>,
     request: &ParsedOperationRequest,
     route: RouteTarget,
-    code: u32,
-    flags: u32,
-    data_size: usize,
-    offsets_size: usize,
 ) {
     info!(
-        "event=probe_req frame={frame_id} kind=operation method={:?} uid={} pid={} sid={:?} \
-         route={route:?} code=0x{code:x} flags=0x{flags:x} parcel_data_size={data_size} \
-         parcel_offsets_size={offsets_size} detail=\"{}\"",
+        "event=probe_req frame={} kind=operation method={:?} uid={} pid={} sid={:?} \
+         route={route:?} code=0x{:x} flags=0x{:x} parcel_data_size={} \
+         parcel_offsets_size={} detail=\"{}\"",
+        trace.frame_id,
         request.method(),
-        caller.uid,
-        caller.pid,
-        caller.sid,
+        trace.caller.uid,
+        trace.caller.pid,
+        trace.caller.sid,
+        trace.code,
+        trace.flags,
+        trace.data_size,
+        trace.offsets_size,
         operation_request_detail(request),
     );
 }
 
 pub(super) fn log_transaction_failure(
-    frame_id: u64,
+    trace: &TransactionTrace<'_>,
     stage: &str,
-    interface: &str,
-    caller: &CallerInfo,
-    code: u32,
-    flags: u32,
-    data_size: usize,
-    offsets_size: usize,
     error: &anyhow::Error,
 ) {
     info!(
-        "event=probe_req_fail frame={frame_id} stage={stage} interface={interface} uid={} pid={} \
-         sid={:?} code=0x{code:x} flags=0x{flags:x} parcel_data_size={data_size} \
-         parcel_offsets_size={offsets_size} error=\"{error:#}\"",
-        caller.uid, caller.pid, caller.sid,
+        "event=probe_req_fail frame={} stage={stage} interface={} uid={} pid={} \
+         sid={:?} code=0x{:x} flags=0x{:x} parcel_data_size={} \
+         parcel_offsets_size={} error=\"{error:#}\"",
+        trace.frame_id,
+        trace.interface,
+        trace.caller.uid,
+        trace.caller.pid,
+        trace.caller.sid,
+        trace.code,
+        trace.flags,
+        trace.data_size,
+        trace.offsets_size,
     );
 }
 

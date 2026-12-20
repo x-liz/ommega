@@ -1,5 +1,24 @@
 use super::*;
 
+fn transaction_trace<'a>(
+    frame_id: u64,
+    caller: &'a CallerInfo,
+    interface: &'static str,
+    tr: &binder_transaction_data,
+    data_size: usize,
+    offsets_size: usize,
+) -> probe::TransactionTrace<'a> {
+    probe::TransactionTrace {
+        frame_id,
+        caller,
+        interface,
+        code: tr.code,
+        flags: tr.flags,
+        data_size,
+        offsets_size,
+    }
+}
+
 pub(super) fn target_from_transaction(tr: &binder_transaction_data) -> Option<LocalBinderTarget> {
     let ptr = unsafe { tr.target.ptr };
     if ptr == 0 || tr.cookie == 0 {
@@ -82,14 +101,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                         tr.code, error
                     );
                     probe::log_transaction_failure(
-                        probe_frame,
+                        &transaction_trace(
+                            probe_frame,
+                            &caller,
+                            "unknown",
+                            tr,
+                            data_size,
+                            offsets_size,
+                        ),
                         "interface",
-                        "unknown",
-                        &caller,
-                        tr.code,
-                        tr.flags,
-                        data_size,
-                        offsets_size,
                         &error,
                     );
                 }
@@ -327,14 +347,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                         tr.code, error
                     );
                     probe::log_transaction_failure(
-                        probe_frame,
+                        &transaction_trace(
+                            probe_frame,
+                            &caller,
+                            identify::KEYSTORE_SERVICE_INTERFACE,
+                            tr,
+                            data_size,
+                            offsets_size,
+                        ),
                         "service",
-                        identify::KEYSTORE_SERVICE_INTERFACE,
-                        &caller,
-                        tr.code,
-                        tr.flags,
-                        data_size,
-                        offsets_size,
                         &error,
                     );
                     return false;
@@ -356,15 +377,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                     caller.uid, caller.pid, error
                 );
                 probe::log_service_request(
-                    probe_frame,
-                    &caller,
+                    &transaction_trace(
+                        probe_frame,
+                        &caller,
+                        identify::KEYSTORE_SERVICE_INTERFACE,
+                        tr,
+                        data_size,
+                        offsets_size,
+                    ),
                     &request,
                     &decision.packages,
                     RouteTarget::Ommega,
-                    tr.code,
-                    tr.flags,
-                    data_size,
-                    offsets_size,
                 );
                 block_system_request(tr);
                 if expects_reply {
@@ -443,15 +466,17 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
             method, caller.uid, caller.pid, route
         );
         probe::log_service_request(
-            probe_frame,
-            &caller,
+            &transaction_trace(
+                probe_frame,
+                &caller,
+                identify::KEYSTORE_SERVICE_INTERFACE,
+                tr,
+                data_size,
+                offsets_size,
+            ),
             &request,
             &decision.packages,
             route,
-            original_code,
-            tr.flags,
-            data_size,
-            offsets_size,
         );
 
         let pending = PendingServiceCall {
@@ -498,14 +523,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 target.ptr, target.cookie
             );
             probe::log_transaction_failure(
-                probe_frame,
+                &transaction_trace(
+                    probe_frame,
+                    &caller,
+                    identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                    tr,
+                    data_size,
+                    offsets_size,
+                ),
                 "security_level_target",
-                identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
-                &caller,
-                tr.code,
-                tr.flags,
-                data_size,
-                offsets_size,
                 &anyhow::anyhow!(
                     "unmapped security-level target ptr=0x{:x} cookie=0x{:x}",
                     target.ptr,
@@ -529,14 +555,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                     tr.code, error
                 );
                 probe::log_transaction_failure(
-                    probe_frame,
+                    &transaction_trace(
+                        probe_frame,
+                        &caller,
+                        identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                        tr,
+                        data_size,
+                        offsets_size,
+                    ),
                     "security_level",
-                    identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
-                    &caller,
-                    tr.code,
-                    tr.flags,
-                    data_size,
-                    offsets_size,
                     &error,
                 );
                 return false;
@@ -557,16 +584,18 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                     caller.uid, caller.pid, error
                 );
                 probe::log_security_level_request(
-                    probe_frame,
-                    &caller,
+                    &transaction_trace(
+                        probe_frame,
+                        &caller,
+                        identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                        tr,
+                        data_size,
+                        offsets_size,
+                    ),
                     &request,
                     &decision.packages,
                     RouteTarget::Ommega,
                     target_info.security_level,
-                    tr.code,
-                    tr.flags,
-                    data_size,
-                    offsets_size,
                 );
                 block_system_request(tr);
                 if expects_reply {
@@ -636,16 +665,18 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
             method, caller.uid, caller.pid, route, target_info.security_level
         );
         probe::log_security_level_request(
-            probe_frame,
-            &caller,
+            &transaction_trace(
+                probe_frame,
+                &caller,
+                identify::KEYSTORE_SECURITY_LEVEL_INTERFACE,
+                tr,
+                data_size,
+                offsets_size,
+            ),
             &request,
             &decision.packages,
             route,
             target_info.security_level,
-            tr.code,
-            tr.flags,
-            data_size,
-            offsets_size,
         );
 
         let mut pending = PendingSecurityLevelCall {
@@ -701,14 +732,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                 target.ptr, target.cookie
             );
             probe::log_transaction_failure(
-                probe_frame,
+                &transaction_trace(
+                    probe_frame,
+                    &caller,
+                    identify::KEYSTORE_OPERATION_INTERFACE,
+                    tr,
+                    data_size,
+                    offsets_size,
+                ),
                 "operation_target",
-                identify::KEYSTORE_OPERATION_INTERFACE,
-                &caller,
-                tr.code,
-                tr.flags,
-                data_size,
-                offsets_size,
                 &anyhow::anyhow!(
                     "unmapped operation target ptr=0x{:x} cookie=0x{:x}",
                     target.ptr,
@@ -732,14 +764,15 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
                     tr.code, error
                 );
                 probe::log_transaction_failure(
-                    probe_frame,
+                    &transaction_trace(
+                        probe_frame,
+                        &caller,
+                        identify::KEYSTORE_OPERATION_INTERFACE,
+                        tr,
+                        data_size,
+                        offsets_size,
+                    ),
                     "operation",
-                    identify::KEYSTORE_OPERATION_INTERFACE,
-                    &caller,
-                    tr.code,
-                    tr.flags,
-                    data_size,
-                    offsets_size,
                     &error,
                 );
                 return false;
@@ -764,14 +797,16 @@ pub(in crate::hook) unsafe fn handle_br_transaction(
             method, caller.uid, caller.pid, operation_target.route
         );
         probe::log_operation_request(
-            probe_frame,
-            &caller,
+            &transaction_trace(
+                probe_frame,
+                &caller,
+                identify::KEYSTORE_OPERATION_INTERFACE,
+                tr,
+                data_size,
+                offsets_size,
+            ),
             &request,
             operation_target.route,
-            tr.code,
-            tr.flags,
-            data_size,
-            offsets_size,
         );
 
         let pending = PendingOperationCall {
