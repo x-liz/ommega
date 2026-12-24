@@ -5,12 +5,12 @@
 /// ```
 /// source_location_msg!("Key is expired.");
 /// Result:
-/// "src/lib.rs:7 Key is expired."
+/// "src/lib.rs:7: Key is expired."
 /// ```
 #[macro_export]
 macro_rules! err {
     { $($arg:tt)+ } => {
-        format!("{}:{} {}", file!(), line!(), format_args!($($arg)+))
+        format!("{}:{}: {}", file!(), line!(), format_args!($($arg)+))
     };
     {} => {
         format!("{}:{}", file!(), line!())

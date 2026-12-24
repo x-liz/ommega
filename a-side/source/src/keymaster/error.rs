@@ -191,7 +191,7 @@ pub fn into_logged_binder(e: anyhow::Error) -> BinderStatus {
     into_binder(e)
 }
 
-/// 把客户端可见报错文本里的源码路径换成 AOSP keystore2 的相对路径。
+/// 把客户端可见报错文本里的源码路径换成当前 AOSP keystore2 的路径。
 ///
 /// 这份影子是从 keystore2 那棵树改出来的，报错链里的 `file:line` 本来也就来自那些文件，
 /// 但构建机是 Windows，路径长成 `src\keymaster\security_level.rs`。完整性检测器拿这个
@@ -199,8 +199,16 @@ pub fn into_logged_binder(e: anyhow::Error) -> BinderStatus {
 /// `system/security/keystore2/src/security_level.rs` 判 AOSP）。写回 AOSP 的相对路径：
 /// 跟真机一致，也不把自己的推导链摆给调用方看。
 fn normalize_source_path(text: &str) -> String {
-    text.replace("src\\keymaster\\", "system/security/keystore2/src/")
-        .replace("src/keymaster/", "system/security/keystore2/src/")
+    text.replace(
+        "src\\keymaster\\db.rs",
+        "system/security/keystore2/src/database.rs",
+    )
+    .replace(
+        "src/keymaster/db.rs",
+        "system/security/keystore2/src/database.rs",
+    )
+    .replace("src\\keymaster\\", "system/security/keystore2/src/")
+    .replace("src/keymaster/", "system/security/keystore2/src/")
 }
 
 /// This function turns an anyhow error into an optional CString.

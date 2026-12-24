@@ -83,6 +83,11 @@ fn ommega_route_finish_rejects_late_cleanup_abort() {
         crate::android::hardware::security::keymint::ErrorCode::ErrorCode::INVALID_OPERATION_HANDLE
             .0
     );
+    let cleanup_text = format!("{cleanup_status}");
+    assert!(cleanup_text.contains(
+        "system/security/keystore2/src/operation.rs:802: KeystoreOperation::with_locked_operation"
+    ));
+    assert!(cleanup_text.contains("Error::Km(ErrorCode(-28))"));
     assert_eq!(
         aborts.load(Ordering::SeqCst),
         0,

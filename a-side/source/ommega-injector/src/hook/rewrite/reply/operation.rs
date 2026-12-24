@@ -55,10 +55,19 @@ pub(super) unsafe fn register_operation_target_from_reply(
 }
 
 fn invalid_operation_handle_reply() -> anyhow::Result<parcel::OwnedReply> {
-    build_service_specific_reply(
-        crate::android::hardware::security::keymint::ErrorCode::ErrorCode::INVALID_OPERATION_HANDLE
-            .0,
-    )
+    let code =
+        crate::android::hardware::security::keymint::ErrorCode::ErrorCode::INVALID_OPERATION_HANDLE;
+    // AOSP KeystoreOperation keeps its outer mutex entry alive after abort or
+    // finish and returns this context on a late call. Returning a bare
+    // EX_SERVICE_SPECIFIC(-28) with an empty message is a synthetic-carrier
+    // fingerprint (OMK-1).
+    let message = format!(
+        "system/security/keystore2/src/operation.rs:802: KeystoreOperation::with_locked_operation\n\
+         \n\
+         Caused by:\n    Error::Km({:?})",
+        code
+    );
+    parcel::build_status_reply(&Status::new_service_specific_error(code.0, Some(message)))
 }
 
 pub(in crate::hook::rewrite) fn build_no_carrier_create_operation_reply(

@@ -167,6 +167,19 @@ fn keystore_error_test() -> anyhow::Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn client_error_paths_match_current_aosp_keystore2() {
+    assert_eq!(
+        normalize_source_path("src\\keymaster\\db.rs:2484"),
+        "system/security/keystore2/src/database.rs:2484"
+    );
+    assert_eq!(
+        normalize_source_path("src/keymaster/db.rs:2484"),
+        "system/security/keystore2/src/database.rs:2484"
+    );
+    assert!(err!("while trying to load key info.").contains(": while trying to load key info."));
+}
+
 //Helper function to test whether error cases are handled as expected.
 pub fn check_result_contains_error_string<T>(
     result: anyhow::Result<T>,
