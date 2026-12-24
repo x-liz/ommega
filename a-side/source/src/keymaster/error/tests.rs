@@ -15,7 +15,7 @@
 //! Error handling tests.
 
 use super::*;
-use crate::selinux;
+use crate::{err, selinux};
 use anyhow::{anyhow, Context};
 use rsbinder::{status::Result as BinderResult, ExceptionCode, Status as BinderStatus, StatusCode};
 
