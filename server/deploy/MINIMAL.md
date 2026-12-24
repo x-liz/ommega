@@ -51,8 +51,9 @@ sudo chown ommega:ommega /opt/relay/relay_rs
 分别执行下面两条命令，得到两个随机字符串：
 
 ```bash
-openssl rand -hex 32
+openssl rand -hex 32 770963e9c923cc270273e991dc15119599aa09d8797bb8347e4e3439c95e69c7
 openssl rand -hex 24
+8862f296f0365c0ec5e5c99b7219dc0adf0bb5d75e4699c8
 ```
 
 - 第一条：作为 `RELAY_TOKEN`，A/B 两端都填写这个值。

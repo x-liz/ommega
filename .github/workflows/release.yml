@@ -119,9 +119,6 @@ jobs:
           - os: ubuntu-24.04
             triple: x86_64-unknown-linux-musl
             binary: relay_rs
-          - os: windows-latest
-            triple: ""
-            binary: relay_rs.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -161,14 +158,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --target "${{ matrix.triple }}"
-
-      - name: 编服务端（Windows）
-        if: matrix.triple == ''
-        working-directory: server/source
-        shell: pwsh
-        env:
-          OPENSSL_SRC_PERL: 'C:\Strawberry\perl\bin\perl.exe'
-        run: cargo build --release
 
       - uses: actions/upload-artifact@v7
         with:
@@ -253,7 +242,6 @@ jobs:
             dist/ommega-a-release-*.zip \
             dist/ommega-b-release-*.zip \
             dist/server-relay_rs/relay_rs \
-            dist/server-relay_rs.exe/relay_rs.exe \
             --repo "$GH_REPO" \
             --clobber
 
