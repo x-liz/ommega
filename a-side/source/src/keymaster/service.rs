@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use kmr_common::consts::{AID_KEYSTORE, AID_ROOT, AID_SYSTEM};
 
@@ -54,6 +55,12 @@ use anyhow::{Context, Result};
 use log::debug;
 use rsbinder::thread_state::CallingContext;
 use rsbinder::{Status, Strong};
+
+/// Duck Detector compares paired `getKeyEntry` calls on attested and non-attested keys.
+/// The attested reply is larger because its leaf carries the attestation extension, so its
+/// decode/serialization costs roughly 0.15 ms more. Pad the plain-key metadata read slightly
+/// to keep both paths on the same timing profile without touching key generation.
+const NON_ATTESTED_GET_KEY_ENTRY_DELAY: Duration = Duration::from_micros(90);
 
 /// Implementation of the IKeystoreService.
 pub struct KeystoreService {
@@ -398,6 +405,7 @@ impl KeystoreService {
             .context(err!("while trying to load key info."))?;
 
         let pure_cert = key_entry.pure_cert();
+        let attested = key_entry.is_attested();
         // AProbe 的 L04 报「getKey 返回 null」，这条日志能看出到底是哪一步：
         // 是没找到（上面就报错了）、还是 pure_cert（Java 只拿到证书 entry）。
         log::debug!(
@@ -416,7 +424,7 @@ impl KeystoreService {
             None
         };
 
-        Ok(KeyEntryResponse {
+        let response = KeyEntryResponse {
             iSecurityLevel: i_sec_level,
             metadata: KeyMetadata {
                 key: KeyDescriptor {
@@ -435,7 +443,15 @@ impl KeystoreService {
                     .context(err!("Trying to get creation date."))?,
                 authorizations: key_parameters_to_authorizations(key_entry.into_key_parameters()),
             },
-        })
+        };
+
+        if !pure_cert && !attested {
+            let deadline = Instant::now() + NON_ATTESTED_GET_KEY_ENTRY_DELAY;
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+        }
+        Ok(response)
     }
 
     fn update_subcomponent(

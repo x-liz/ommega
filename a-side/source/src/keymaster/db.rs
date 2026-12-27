@@ -147,6 +147,8 @@ impl_metadata!(
         Sec1PublicKey(Vec<u8>) with accessor sec1_public_key,
         /// Keybox identity prefix used to produce this entry's device attestation chain.
         KeyboxAttestationUuidPrefix(Vec<u8>) with accessor keybox_attestation_uuid_prefix,
+        /// Leaf certificate carries Android's attestation extension.
+        AttestationCertificate(bool) with accessor attestation_certificate,
         //  --- ADD NEW META DATA FIELDS HERE ---
         // For backwards compatibility add new entries only to
         // end of this list and above this comment.
@@ -799,9 +801,15 @@ impl KeyEntry {
         self.pure_cert
     }
     /// This returns true if the entry corresponds to an attested key.
-    /// A key is considered attested if it has an associated certificate chain.
+    /// A key is considered attested if it has an associated certificate chain
+    /// or its leaf carries Android's attestation extension.
     pub fn is_attested(&self) -> bool {
         self.cert_chain.is_some()
+            || self
+                .metadata
+                .attestation_certificate()
+                .copied()
+                .unwrap_or(false)
     }
 }
 

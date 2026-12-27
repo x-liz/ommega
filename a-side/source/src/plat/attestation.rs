@@ -33,6 +33,22 @@ pub fn extract_attestation_challenge_from_leaf_certificate(leaf: &[u8]) -> Resul
     extract_attestation_challenge_from_attestation_extension(extension)
 }
 
+/// Whether a DER-encoded certificate carries Android's attestation extension.
+pub fn certificate_has_attestation_extension(leaf: &[u8]) -> bool {
+    let Ok(certificate) = Certificate::from_der(leaf) else {
+        return false;
+    };
+    certificate
+        .tbs_certificate()
+        .extensions()
+        .is_some_and(|extensions| {
+            extensions.iter().any(|extension| {
+                extension.extn_id == ANDROID_ATTESTATION_OID
+                    || extension.extn_id == ANDROID_EAT_ATTESTATION_OID
+            })
+        })
+}
+
 pub fn extract_verified_boot_hash_from_leaf_certificate(leaf: &[u8]) -> Result<[u8; 32]> {
     let certificate = Certificate::from_der(leaf).context("failed to parse attestation leaf")?;
     let extension = find_attestation_extension(&certificate)?;
@@ -268,8 +284,20 @@ mod tests {
             &EAT_OID,
             &encode_claims(&[(-75_008, &expected), (-82_003, &[0x77u8; 32])]),
         );
+        assert!(certificate_has_attestation_extension(&leaf));
         let parsed = extract_attestation_challenge_from_leaf_certificate(&leaf).unwrap();
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn distinguishes_attestation_certificate_from_plain_certificate() {
+        let attested = build_leaf_with_attestation_extension(b"challenge", [0xabu8; 32]);
+        assert!(certificate_has_attestation_extension(&attested));
+
+        let params = CertificateParams::new(Vec::new()).unwrap();
+        let key_pair = KeyPair::generate().unwrap();
+        let plain = params.self_signed(&key_pair).unwrap().der().to_vec();
+        assert!(!certificate_has_attestation_extension(&plain));
     }
 
     #[test]
