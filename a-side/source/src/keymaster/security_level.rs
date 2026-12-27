@@ -78,7 +78,6 @@ use crate::keymaster::utils::{
     log_security_safe_params, upgrade_keyblob_if_required_with, AndroidUserId, AppUid, Challenge,
     UNDEFINED_NOT_AFTER,
 };
-use crate::plat::attestation::certificate_has_attestation_extension;
 use crate::plat::utils as plat_utils;
 use crate::top::jiyin004::ommega::{
     CallerInfo::CallerInfo,
@@ -211,10 +210,6 @@ impl KeystoreSecurityLevel {
             keyCharacteristics: key_characteristics,
             certificateChain: mut certificate_chain,
         } = creation_result;
-        let attested_certificate = certificate_chain.first().is_some_and(|certificate| {
-            certificate_has_attestation_extension(&certificate.encodedCertificate)
-        });
-
         // Unify the possible contents of the certificate chain.  The first entry in the `Vec` is
         // always the leaf certificate (if present), but the rest of the chain may be present as
         // either:
@@ -278,9 +273,6 @@ impl KeystoreSecurityLevel {
                     let km_uuid = Uuid::from(self.security_level);
                     let mut key_metadata = KeyMetaData::new();
                     key_metadata.add(KeyMetaEntry::CreationDate(creation_date));
-                    if attested_certificate {
-                        key_metadata.add(KeyMetaEntry::AttestationCertificate(true));
-                    }
                     if keybox_attested && km_uuid.is_keybox_bound() {
                         key_metadata.add(KeyMetaEntry::KeyboxAttestationUuidPrefix(
                             km_uuid.get_digest().to_vec(),

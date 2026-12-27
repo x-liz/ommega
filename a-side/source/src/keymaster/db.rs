@@ -119,6 +119,7 @@ impl TransactionBehavior {
 #[derive(Debug)]
 struct KeyAccessInfo {
     key_id: i64,
+    km_uuid: Uuid,
     descriptor: KeyDescriptor,
     vector: Option<KeyPermSet>,
 }
@@ -147,8 +148,6 @@ impl_metadata!(
         Sec1PublicKey(Vec<u8>) with accessor sec1_public_key,
         /// Keybox identity prefix used to produce this entry's device attestation chain.
         KeyboxAttestationUuidPrefix(Vec<u8>) with accessor keybox_attestation_uuid_prefix,
-        /// Leaf certificate carries Android's attestation extension.
-        AttestationCertificate(bool) with accessor attestation_certificate,
         //  --- ADD NEW META DATA FIELDS HERE ---
         // For backwards compatibility add new entries only to
         // end of this list and above this comment.
@@ -158,7 +157,7 @@ impl_metadata!(
 impl KeyMetaData {
     fn load_from_db(key_id: i64, tx: &Transaction) -> Result<Self> {
         let mut stmt = tx
-            .prepare(
+            .prepare_cached(
                 "SELECT tag, data from persistent.keymetadata
                     WHERE keyentryid = ?;",
             )
@@ -801,15 +800,9 @@ impl KeyEntry {
         self.pure_cert
     }
     /// This returns true if the entry corresponds to an attested key.
-    /// A key is considered attested if it has an associated certificate chain
-    /// or its leaf carries Android's attestation extension.
+    /// A key is considered attested if it has an associated certificate chain.
     pub fn is_attested(&self) -> bool {
         self.cert_chain.is_some()
-            || self
-                .metadata
-                .attestation_certificate()
-                .copied()
-                .unwrap_or(false)
     }
 }
 
@@ -2459,14 +2452,22 @@ impl KeystoreDB {
     // tuple comprising domain, namespace, and alias.
     // Requires a valid transaction.
     fn load_key_entry_id(tx: &Transaction, key: &KeyDescriptor, key_type: KeyType) -> Result<i64> {
+        Self::load_key_entry_id_and_uuid(tx, key, key_type).map(|(key_id, _)| key_id)
+    }
+
+    fn load_key_entry_id_and_uuid(
+        tx: &Transaction,
+        key: &KeyDescriptor,
+        key_type: KeyType,
+    ) -> Result<(i64, Uuid)> {
         let alias = key
             .alias
             .as_ref()
             .map_or_else(|| Err(KsError::sys()), Ok)
             .context("In load_key_entry_id: Alias must be specified.")?;
         let mut stmt = tx
-            .prepare(
-                "SELECT id FROM persistent.keyentry
+            .prepare_cached(
+                "SELECT id, km_uuid FROM persistent.keyentry
                     WHERE
                     key_type = ?
                     AND domain = ?
@@ -2485,9 +2486,11 @@ impl KeystoreDB {
             ])
             .context("In load_key_entry_id: Failed to read from keyentry table.")?;
         db_utils::with_rows_extract_one(&mut rows, |row| {
-            row.ok_or(KsError::Rc(ResponseCode::KEY_NOT_FOUND))?
-                .get(0)
-                .context("Failed to unpack id.")
+            let row = row.ok_or(KsError::Rc(ResponseCode::KEY_NOT_FOUND))?;
+            Ok((
+                row.get(0).context("Failed to unpack id.")?,
+                row.get(1).context("Failed to unpack km_uuid.")?,
+            ))
         })
         .context(ks_err!())
     }
@@ -2524,11 +2527,12 @@ impl KeystoreDB {
                 if access_key.domain == Domain::APP {
                     access_key.nspace = caller_uid.0;
                 }
-                let key_id = Self::load_key_entry_id(tx, &access_key, key_type)
+                let (key_id, km_uuid) = Self::load_key_entry_id_and_uuid(tx, &access_key, key_type)
                     .with_context(|| format!("With key.domain = {:?}.", access_key.domain))?;
 
                 Ok(KeyAccessInfo {
                     key_id,
+                    km_uuid,
                     descriptor: access_key,
                     vector: None,
                 })
@@ -2538,26 +2542,29 @@ impl KeystoreDB {
             // from the grant table.
             Domain::GRANT => {
                 let mut stmt = tx
-                    .prepare(
-                        "SELECT keyentryid, access_vector FROM persistent.grant
-                            WHERE grantee = ? AND id = ? AND
-                            (SELECT state FROM persistent.keyentry WHERE id = keyentryid) = ?;",
+                    .prepare_cached(
+                        "SELECT g.keyentryid, g.access_vector, k.km_uuid
+                         FROM persistent.grant AS g
+                         JOIN persistent.keyentry AS k ON k.id = g.keyentryid
+                         WHERE g.grantee = ? AND g.id = ? AND k.state = ?;",
                     )
                     .context("Domain::GRANT prepare statement failed")?;
                 let mut rows = stmt
                     .query(params![caller_uid.0, key.nspace, KeyLifeCycle::Live])
                     .context("Domain:Grant: query failed.")?;
-                let (key_id, access_vector): (i64, i32) =
+                let (key_id, access_vector, km_uuid): (i64, i32, Uuid) =
                     db_utils::with_rows_extract_one(&mut rows, |row| {
                         let r = row.ok_or(KsError::Rc(ResponseCode::KEY_NOT_FOUND))?;
                         Ok((
                             r.get(0).context("Failed to unpack key_id.")?,
                             r.get(1).context("Failed to unpack access_vector.")?,
+                            r.get(2).context("Failed to unpack km_uuid.")?,
                         ))
                     })
                     .context("Domain::GRANT.")?;
                 Ok(KeyAccessInfo {
                     key_id,
+                    km_uuid,
                     descriptor: key.clone(),
                     vector: Some(access_vector.into()),
                 })
@@ -2566,10 +2573,10 @@ impl KeystoreDB {
             // Domain::KEY_ID. In this case we load the domain and namespace from the
             // keyentry database because we need them for access control.
             Domain::KEY_ID => {
-                let (domain, namespace): (Domain, i64) = {
+                let (domain, namespace, km_uuid): (Domain, i64, Uuid) = {
                     let mut stmt = tx
-                        .prepare(
-                            "SELECT domain, namespace FROM persistent.keyentry
+                        .prepare_cached(
+                            "SELECT domain, namespace, km_uuid FROM persistent.keyentry
                                 WHERE
                                 id = ?
                                 AND state = ?;",
@@ -2583,6 +2590,7 @@ impl KeystoreDB {
                         Ok((
                             Domain(r.get(0).context("Failed to unpack domain.")?),
                             r.get(1).context("Failed to unpack namespace.")?,
+                            r.get(2).context("Failed to unpack km_uuid.")?,
                         ))
                     })
                     .context("Domain::KEY_ID.")?
@@ -2617,6 +2625,7 @@ impl KeystoreDB {
 
                 Ok(KeyAccessInfo {
                     key_id,
+                    km_uuid,
                     descriptor: access_key,
                     vector: access_vector,
                 })
@@ -2631,7 +2640,7 @@ impl KeystoreDB {
         tx: &Transaction,
     ) -> Result<LoadedBlobComponents> {
         let mut stmt = tx
-            .prepare(
+            .prepare_cached(
                 "SELECT MAX(id), subcomponent_type, blob FROM persistent.blobentry
                     WHERE keyentryid = ? GROUP BY subcomponent_type;",
             )
@@ -2690,7 +2699,7 @@ impl KeystoreDB {
 
     fn load_key_parameters(key_id: i64, tx: &Transaction) -> Result<Vec<KeyParameter>> {
         let mut stmt = tx
-            .prepare(
+            .prepare_cached(
                 "SELECT tag, data, security_level from persistent.keyparameter
                     WHERE keyentryid = ?;",
             )
@@ -2867,7 +2876,8 @@ impl KeystoreDB {
         };
 
         let key_entry =
-            Self::load_key_components(&tx, load_bits, key_id_guard.id()).context(ks_err!())?;
+            Self::load_key_components_with_uuid(&tx, load_bits, key_id_guard.id(), access.km_uuid)
+                .context(ks_err!())?;
 
         tx.commit()
             .context(ks_err!("Failed to commit transaction."))?;
@@ -3305,6 +3315,17 @@ impl KeystoreDB {
         load_bits: KeyEntryLoadBits,
         key_id: i64,
     ) -> Result<KeyEntry> {
+        let km_uuid = Self::get_key_km_uuid(tx, key_id)
+            .context("In load_key_components: Trying to get KM uuid.")?;
+        Self::load_key_components_with_uuid(tx, load_bits, key_id, km_uuid)
+    }
+
+    fn load_key_components_with_uuid(
+        tx: &Transaction,
+        load_bits: KeyEntryLoadBits,
+        key_id: i64,
+        km_uuid: Uuid,
+    ) -> Result<KeyEntry> {
         let metadata = KeyMetaData::load_from_db(key_id, tx).context("In load_key_components.")?;
 
         let (has_km_blob, key_blob_info, cert_blob, cert_chain_blob) =
@@ -3312,9 +3333,6 @@ impl KeystoreDB {
 
         let parameters = Self::load_key_parameters(key_id, tx)
             .context("In load_key_components: Trying to load key parameters.")?;
-
-        let km_uuid = Self::get_key_km_uuid(tx, key_id)
-            .context("In load_key_components: Trying to get KM uuid.")?;
 
         Ok(KeyEntry {
             id: key_id,
