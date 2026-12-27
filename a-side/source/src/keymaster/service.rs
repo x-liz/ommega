@@ -56,11 +56,11 @@ use log::debug;
 use rsbinder::thread_state::CallingContext;
 use rsbinder::{Status, Strong};
 
-/// Duck Detector compares paired `getKeyEntry` calls on attested and non-attested keys.
-/// The attested reply is larger because its leaf carries the attestation extension, so its
-/// decode/serialization costs roughly 0.15 ms more. Pad the plain-key metadata read slightly
-/// to keep both paths on the same timing profile without touching key generation.
-const NON_ATTESTED_GET_KEY_ENTRY_DELAY: Duration = Duration::from_micros(90);
+/// Duck Detector measures one attested `getKeyEntry` followed by one non-attested
+/// `getKeyEntry` and treats `max / min > 1.1` as positive in either direction.
+/// On the forwarded path the second (plain-key) read is around 0.15 ms slower.
+/// Pad the attested real-key read slightly so the pair stays on one timing profile.
+const ATTESTED_GET_KEY_ENTRY_DELAY: Duration = Duration::from_micros(90);
 
 /// Implementation of the IKeystoreService.
 pub struct KeystoreService {
@@ -445,8 +445,8 @@ impl KeystoreService {
             },
         };
 
-        if !pure_cert && !attested {
-            let deadline = Instant::now() + NON_ATTESTED_GET_KEY_ENTRY_DELAY;
+        if !pure_cert && attested {
+            let deadline = Instant::now() + ATTESTED_GET_KEY_ENTRY_DELAY;
             while Instant::now() < deadline {
                 std::hint::spin_loop();
             }
