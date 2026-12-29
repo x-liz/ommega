@@ -788,27 +788,33 @@ impl IKeyMintDevice for KeyMintWrapper {
         let unwrapping_params = key_parameters_to_km(unwrapping_params, version_number)
             .map_err(key_parameter_conversion_status)?;
 
-        let req = PerformOpReq::DeviceImportWrappedKey(ImportWrappedKeyRequest {
-            wrapped_key_data: wrapped_key_data.to_vec(),
-            wrapping_key_blob: wrapping_key_blob.to_vec(),
-            masking_key: masking_key.to_vec(),
-            unwrapping_params,
-            password_sid,
-            biometric_sid,
-        });
-
-        let mut ta = self.inner.keymint.lock().unwrap();
-        self.ensure_module_hash(&mut ta, version_number);
-        let result = ta.process_req(req);
-        let result = match result.rsp {
-            Some(PerformOpRsp::DeviceImportWrappedKey(rsp)) => rsp.ret,
-            Some(_) => {
-                return Err(Status::new_service_specific_error(
-                    ErrorCode::UNKNOWN_ERROR.0,
-                    None,
-                ))
+        use kmr_ta::keys::PreparedWrappedImport;
+        let prepared = {
+            let mut ta = self.inner.keymint.lock().unwrap();
+            self.ensure_module_hash(&mut ta, version_number);
+            ta.prepare_import_wrapped_key(
+                wrapped_key_data,
+                wrapping_key_blob,
+                masking_key,
+                &unwrapping_params,
+                password_sid,
+                biometric_sid,
+            )
+            .map_err(|error| map_ks_error(kmerr_to_keystore(error)))?
+        };
+        let result = match prepared {
+            PreparedWrappedImport::Complete(result) => result,
+            PreparedWrappedImport::Remote(pending) => {
+                let decrypted = pending
+                    .request(&crate::remote::RemoteRelayBackend)
+                    .map_err(|error| map_ks_error(kmerr_to_keystore(error)))?;
+                self.inner
+                    .keymint
+                    .lock()
+                    .unwrap()
+                    .complete_remote_wrapped_import(*pending, decrypted)
+                    .map_err(|error| map_ks_error(kmerr_to_keystore(error)))?
             }
-            None => return Err(Status::new_service_specific_error(result.error_code, None)),
         };
 
         key_creation_result_to_aidl(result, version_number)
@@ -1471,8 +1477,6 @@ fn init_keymint_ta(security_level: SecurityLevel, config: &Config) -> Result<Key
         dev,
         allowed_aidl_versions,
     );
-    // The certificate-only override mirrors patch.state; the TA's real
-    // HAL/boot patch levels stay untouched for characteristics and upgrades.
     ta.set_attestation_patchlevels(attestation_patchlevels_from_state());
     bootstrap_auth_token_hmac(&mut ta, &config.crypto)?;
 
@@ -1540,32 +1544,38 @@ pub fn localize_auth_token_for_ommega(auth_token: &HardwareAuthToken) -> Result<
     get_keymint_wrapper(SecurityLevel::TRUSTED_ENVIRONMENT)?.localize_auth_token(auth_token)
 }
 
-/// Apply/clear the certificate-only patch override on live TA instances.
-///
-/// This deliberately leaves `hal_info`/`boot_info` alone: key characteristics,
-/// upgrade checks and RKP keep the device's real patch levels.
+fn apply_patch_levels_to_ta(ta: &mut KeyMintTa, levels: Option<(u32, u32, u32)>) -> Result<()> {
+    if let Some((os_patchlevel, vendor_patchlevel, boot_patchlevel)) = levels {
+        ta.update_patchlevels(os_patchlevel, vendor_patchlevel, boot_patchlevel)
+            .map_err(|error| anyhow!("{error:?}"))?;
+    }
+    ta.set_attestation_patchlevels(levels);
+    Ok(())
+}
+
+/// 将三处补丁级别同步到运行中的 TA：证书声明与 KeyCharacteristics 使用同一组值。
 pub(crate) fn apply_attestation_patch_levels(levels: Option<(u32, u32, u32)>) -> Result<()> {
     let _lifecycle = KM_WRAPPER_LIFECYCLE
         .lock()
         .map_err(|_| anyhow!("keymint wrapper lifecycle lock poisoned"))?;
     if let Some(wrapper) = KM_WRAPPER_TEE.get() {
-        wrapper
+        let mut keymint = wrapper
             .keymint
             .lock()
-            .map_err(|_| anyhow!("TEE keymint lock poisoned"))?
-            .set_attestation_patchlevels(levels);
+            .map_err(|_| anyhow!("TEE keymint lock poisoned"))?;
+        apply_patch_levels_to_ta(&mut keymint, levels)?;
     }
     if let Some(wrapper) = KM_WRAPPER_STRONGBOX.get() {
-        wrapper
+        let mut keymint = wrapper
             .keymint
             .lock()
-            .map_err(|_| anyhow!("StrongBox keymint lock poisoned"))?
-            .set_attestation_patchlevels(levels);
+            .map_err(|_| anyhow!("StrongBox keymint lock poisoned"))?;
+        apply_patch_levels_to_ta(&mut keymint, levels)?;
     }
     Ok(())
 }
 
-/// 证书里的三处补丁级别只认 `patch.state`（唯一真相），出证前现读。
+/// 从 `patch.state` 解析出证使用的三处补丁级别。
 fn attestation_patchlevels_from_state() -> Option<(u32, u32, u32)> {
     let levels = crate::patch_policy::read_state()?;
     fn yyyymm(date: &str) -> Option<u32> {
@@ -1590,7 +1600,7 @@ fn attestation_patchlevels_from_state() -> Option<(u32, u32, u32)> {
     ))
 }
 
-/// 每次出证前把覆盖值刷成当前 `patch.state`：daemon 可能在任意时刻改过它。
+/// 出证前把运行中的 TA 同步为当前 `patch.state`。
 pub(crate) fn refresh_attestation_patchlevels() {
     if let Err(error) = apply_attestation_patch_levels(attestation_patchlevels_from_state()) {
         log::warn!("refresh attestation patch levels failed: {error:#}");
@@ -1787,6 +1797,44 @@ mod tests {
         assert_eq!(extract_boot_patchlevel("2025-06-05").unwrap(), 20250605);
         assert_eq!(extract_boot_patchlevel("20000000").unwrap(), 20000000);
         assert!(extract_boot_patchlevel("unavailable").is_err());
+    }
+
+    #[test]
+    fn patch_levels_update_reflected_in_key_characteristics() {
+        let mut ta = configured_test_ta();
+        apply_patch_levels_to_ta(&mut ta, Some((202612, 20261201, 20261201))).unwrap();
+
+        let generated = ta.process_req(PerformOpReq::DeviceGenerateKey(GenerateKeyRequest {
+            key_params: vec![
+                KeyParam::Purpose(kmr_wire::keymint::KeyPurpose::Sign),
+                KeyParam::Algorithm(kmr_wire::keymint::Algorithm::Hmac),
+                KeyParam::KeySize(KeySizeInBits(256)),
+                KeyParam::Digest(kmr_wire::keymint::Digest::Sha256),
+                KeyParam::MinMacLength(128),
+                KeyParam::NoAuthRequired,
+            ],
+            attestation_key: None,
+        }));
+        assert_eq!(generated.error_code, 0);
+        let response = match generated.rsp {
+            Some(PerformOpRsp::DeviceGenerateKey(response)) => response,
+            response => panic!("unexpected generate response: {response:?}"),
+        };
+        let chars = response
+            .ret
+            .key_characteristics
+            .iter()
+            .find(|c| c.security_level == kmr_wire::keymint::SecurityLevel::TrustedEnvironment)
+            .expect("tee characteristics");
+        assert!(chars
+            .authorizations
+            .contains(&KeyParam::OsPatchlevel(202612)));
+        assert!(chars
+            .authorizations
+            .contains(&KeyParam::VendorPatchlevel(20261201)));
+        assert!(chars
+            .authorizations
+            .contains(&KeyParam::BootPatchlevel(20261201)));
     }
 
     #[test]

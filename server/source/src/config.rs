@@ -202,27 +202,6 @@ fn env_str(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn env_u64(name: &str, dflt: u64) -> u64 {
-    env_str(name)
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(dflt)
-}
-
-fn env_u16(name: &str, dflt: u16) -> u16 {
-    env_str(name)
-        .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(dflt)
-}
-
-fn env_bool(name: &str, dflt: bool) -> bool {
-    match env_str(name).as_deref() {
-        Some("1" | "true" | "yes" | "on" | "True" | "TRUE") => true,
-        Some("0" | "false" | "no" | "off" | "False" | "FALSE") => false,
-        Some(_) => dflt,
-        None => dflt,
-    }
-}
-
 /// Parse a `.env`-style file (KEY=VALUE, `#` comments) into a map.
 pub fn load_dotenv(path: &str) -> std::collections::HashMap<String, String> {
     let mut map = std::collections::HashMap::new();
@@ -261,19 +240,16 @@ impl Config {
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_BIND") {
             cfg.bind_addr = v;
         }
-        cfg.http_port = env_u16("RELAY_HTTP_PORT", 10886);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_HTTP_PORT") {
             if let Ok(p) = v.parse() {
                 cfg.http_port = p;
             }
         }
-        cfg.https_port = env_u16("RELAY_HTTPS_PORT", 8443);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_HTTPS_PORT") {
             if let Ok(p) = v.parse() {
                 cfg.https_port = p;
             }
         }
-        cfg.use_tls = env_bool("RELAY_USE_TLS", true);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_USE_TLS") {
             cfg.use_tls = matches!(v.as_str(), "1" | "true" | "True" | "TRUE" | "yes" | "on");
         }
@@ -298,21 +274,39 @@ impl Config {
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_SECRET_KEY") {
             cfg.secret_key = v;
         }
-        cfg.keybox_refresh_enabled = env_bool("KEYBOX_REFRESH_ENABLED", cfg.keybox_refresh_enabled);
-        cfg.keybox_refresh_interval_secs = env_u64(
-            "KEYBOX_REFRESH_INTERVAL_SEC",
-            cfg.keybox_refresh_interval_secs,
-        );
+        if let Some(v) = env_or_dotenv(&dotenv, "KEYBOX_REFRESH_ENABLED") {
+            cfg.keybox_refresh_enabled =
+                matches!(v.as_str(), "1" | "true" | "True" | "TRUE" | "yes" | "on");
+        }
+        if let Some(v) = env_or_dotenv(&dotenv, "KEYBOX_REFRESH_INTERVAL_SEC") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.keybox_refresh_interval_secs = n;
+            }
+        }
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_ATTEST_SOURCE") {
             cfg.attest_source = v;
         }
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_SOTER_FALLBACK_DEVICE") {
             cfg.soter_fallback_device = v.trim().to_string();
         }
-        cfg.assignment_timeout_secs = env_u64("RELAY_ASSIGNMENT_TIMEOUT", 3);
-        cfg.wait_result_timeout_secs = env_u64("RELAY_WAIT_RESULT_TIMEOUT", 3);
-        cfg.soter_wait_result_timeout_secs =
-            env_u64("RELAY_SOTER_WAIT_RESULT_TIMEOUT", 15).max(cfg.wait_result_timeout_secs);
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_ASSIGNMENT_TIMEOUT") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.assignment_timeout_secs = n;
+            }
+        }
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_WAIT_RESULT_TIMEOUT") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.wait_result_timeout_secs = n;
+            }
+        }
+        // 未配置时默认 15，且始终不低于通用结果等待：SOTER 真机签名链路慢，
+        // 掐得太紧会让正常的签名任务被判超时。
+        cfg.soter_wait_result_timeout_secs = 15.max(cfg.wait_result_timeout_secs);
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_SOTER_WAIT_RESULT_TIMEOUT") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.soter_wait_result_timeout_secs = n.max(cfg.wait_result_timeout_secs);
+            }
+        }
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_SOTER_LOCAL_ONLY_PREFIXES") {
             cfg.soter_local_only_prefixes = v;
         }
@@ -325,7 +319,11 @@ impl Config {
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_SOTER_REAL_APP_PACKAGES") {
             cfg.soter_real_app_packages = v.trim().to_string();
         }
-        cfg.poll_timeout_secs = env_u64("RELAY_POLL_TIMEOUT", 30);
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_POLL_TIMEOUT") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.poll_timeout_secs = n;
+            }
+        }
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_MYSQL_URL") {
             cfg.mysql_url = v;
         }
@@ -338,9 +336,21 @@ impl Config {
         // 按 IP 限、额度给得很宽：正常客户端（尤其 B 的长轮询）碰不到，只有死循环
         // 或者刷接口的才会被拦。额度给窄了会让一台 B 端自己吃满自己的配额，
         // 然后 429 -> 退避 -> 任务干等。
-        cfg.rate_limit_requests = env_u64("RELAY_RATE_LIMIT_REQUESTS", 60000);
-        cfg.invalid_rate_limit_requests = env_u64("RELAY_INVALID_RATE_LIMIT_REQUESTS", 40);
-        cfg.rate_limit_window_secs = env_u64("RELAY_RATE_LIMIT_WINDOW", 60);
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_RATE_LIMIT_REQUESTS") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.rate_limit_requests = n;
+            }
+        }
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_INVALID_RATE_LIMIT_REQUESTS") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.invalid_rate_limit_requests = n;
+            }
+        }
+        if let Some(v) = env_or_dotenv(&dotenv, "RELAY_RATE_LIMIT_WINDOW") {
+            if let Ok(n) = v.parse::<u64>() {
+                cfg.rate_limit_window_secs = n;
+            }
+        }
         if let Some(v) = env_or_dotenv(&dotenv, "PAY_GATEWAY") {
             cfg.pay_gateway = v;
         }
@@ -410,30 +420,21 @@ impl Config {
                 *dst = v;
             }
         }
-        cfg.auth_required = env_bool("RELAY_AUTH_REQUIRED", cfg.auth_required);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_AUTH_REQUIRED") {
             cfg.auth_required = matches!(v.as_str(), "1" | "true" | "True" | "TRUE" | "yes" | "on");
         }
-        cfg.pending_ttl_secs = env_u64("RELAY_PENDING_TTL", cfg.pending_ttl_secs);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_PENDING_TTL") {
             if let Ok(n) = v.parse::<u64>() {
                 cfg.pending_ttl_secs = n;
             }
         }
-        cfg.completed_ttl_secs = env_u64("RELAY_COMPLETED_TTL", cfg.completed_ttl_secs);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_COMPLETED_TTL") {
             if let Ok(n) = v.parse::<u64>() {
                 cfg.completed_ttl_secs = n;
             }
         }
-        cfg.b_selfcheck = env_bool("RELAY_B_SELFCHECK", cfg.b_selfcheck);
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_B_SELFCHECK") {
             cfg.b_selfcheck = matches!(v.as_str(), "1" | "true" | "True" | "TRUE" | "yes" | "on");
-        }
-        if let Ok(v) = std::env::var("RELAY_COMPLETED_MAX") {
-            if let Ok(n) = v.parse::<usize>() {
-                cfg.completed_max = n;
-            }
         }
         if let Some(v) = env_or_dotenv(&dotenv, "RELAY_COMPLETED_MAX") {
             if let Ok(n) = v.parse::<usize>() {
